@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use tauri::command;
 
 mod templates;
@@ -16,11 +17,22 @@ pub struct MarkdownFile {
     pub name: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ProjectConfig {
+    pub version: u32,
+    pub name: String,
+    pub agent: String,
+    pub sdd: String,
+    pub complexity: String,
+    pub language: String,
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct ProjectInfo {
     pub root: String,
     pub name: String,
     pub files: Vec<MarkdownFile>,
+    pub config: Option<ProjectConfig>,
 }
 
 fn canonical_root(root: &str) -> Result<PathBuf, String> {
@@ -38,6 +50,19 @@ fn safe_file_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
         return Err("path outside project root".into());
     }
     Ok(canonical)
+}
+
+fn read_config(root: &Path) -> Option<ProjectConfig> {
+    let path = root.join(".groundwork/config.json");
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn write_config(root: &Path, config: &ProjectConfig) -> Result<(), String> {
+    let dir = root.join(".groundwork");
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create config dir: {}", e))?;
+    let raw = serde_json::to_string_pretty(config).map_err(|e| format!("failed to serialize config: {}", e))?;
+    fs::write(dir.join("config.json"), raw).map_err(|e| format!("failed to write config: {}", e))
 }
 
 fn walk_markdown(root: &Path, dir: &Path, out: &mut Vec<MarkdownFile>) -> Result<(), String> {
@@ -88,6 +113,7 @@ fn open_project(root: &str) -> Result<ProjectInfo, String> {
         root: root_path.to_string_lossy().into_owned(),
         name,
         files,
+        config: read_config(&root_path),
     })
 }
 
@@ -103,7 +129,13 @@ fn write_template_files(root: &Path, files: &[(&str, &str)]) -> Result<(), Strin
 }
 
 #[command]
-fn create_project(base: &str, name: &str, complexity: &str) -> Result<ProjectInfo, String> {
+fn create_project(
+    base: &str,
+    name: &str,
+    agent: &str,
+    sdd: &str,
+    complexity: &str,
+) -> Result<ProjectInfo, String> {
     let base_path = canonical_root(base)?;
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -121,6 +153,16 @@ fn create_project(base: &str, name: &str, complexity: &str) -> Result<ProjectInf
     let files = templates::files_for(complexity);
     write_template_files(&target, &files)?;
 
+    let config = ProjectConfig {
+        version: 1,
+        name: trimmed.to_string(),
+        agent: agent.to_string(),
+        sdd: sdd.to_string(),
+        complexity: complexity.to_string(),
+        language: "pt-BR".to_string(),
+    };
+    write_config(&target, &config)?;
+
     let mut markdown = Vec::new();
     walk_markdown(&target, &target, &mut markdown)?;
 
@@ -128,6 +170,7 @@ fn create_project(base: &str, name: &str, complexity: &str) -> Result<ProjectInf
         root: target.to_string_lossy().into_owned(),
         name: trimmed.to_string(),
         files: markdown,
+        config: Some(config),
     })
 }
 
@@ -141,12 +184,24 @@ fn read_markdown(root: &str, rel: &str) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("failed to read file: {}", e))
 }
 
+#[command]
+fn read_project_config(root: &str) -> Result<Option<ProjectConfig>, String> {
+    let root_path = canonical_root(root)?;
+    Ok(read_config(&root_path))
+}
+
+#[command]
+fn save_project_config(root: &str, config: ProjectConfig) -> Result<(), String> {
+    let root_path = canonical_root(root)?;
+    write_config(&root_path, &config)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown])
+        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, read_project_config, save_project_config])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

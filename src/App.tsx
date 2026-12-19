@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createProject, openProject, pickProjectRoot, readMarkdown, type MarkdownFile } from "./lib/tauri";
+import { createProject, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
@@ -470,6 +470,23 @@ export default function App() {
     );
   }
 
+  async function persistConfig(next: { agent: AgentKey; sdd: string; cx: Cx }) {
+    if (!projectRoot) return;
+    setLoadError("");
+    try {
+      await saveProjectConfig(projectRoot, {
+        version: 1,
+        name: projectName,
+        agent: next.agent,
+        sdd: next.sdd,
+        complexity: next.cx,
+        language: "pt-BR",
+      });
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }
+
   function renderSettings() {
     return (
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
@@ -500,13 +517,13 @@ export default function App() {
                 <label>Agente principal</label>
                 <div className="seg">
                   {enabledAgents.map((a) => (
-                    <button key={a} className={project.agent === a ? "on" : ""} onClick={() => setProject((p) => ({ ...p, agent: a }))}>{AGENTS[a].name}</button>
+                    <button key={a} className={project.agent === a ? "on" : ""} onClick={() => { setProject((p) => ({ ...p, agent: a })); void persistConfig({ ...project, agent: a }); }}>{AGENTS[a].name}</button>
                   ))}
                 </div>
               </div>
               <div className="fd">
                 <label>Tipo de SDD</label>
-                <select value={project.sdd} onChange={(e) => setProject((p) => ({ ...p, sdd: e.target.value }))}>
+                <select value={project.sdd} onChange={(e) => { setProject((p) => ({ ...p, sdd: e.target.value })); void persistConfig({ ...project, sdd: e.target.value }); }}>
                   {["Spec Kit", "Kiro", "OpenSpec", "BMAD", "Groundwork"].map((x) => <option key={x}>{x}</option>)}
                 </select>
               </div>
@@ -514,7 +531,7 @@ export default function App() {
                 <label>Complexidade</label>
                 <div className="seg">
                   {(["Simples", "Médio", "Complexo"] as Cx[]).map((cx) => (
-                    <button key={cx} className={project.cx === cx ? "on" : ""} onClick={() => setProject((p) => ({ ...p, cx }))}>{cx}</button>
+                    <button key={cx} className={project.cx === cx ? "on" : ""} onClick={() => { setProject((p) => ({ ...p, cx })); void persistConfig({ ...project, cx }); }}>{cx}</button>
                   ))}
                 </div>
               </div>
@@ -536,12 +553,23 @@ export default function App() {
     }
   }
 
-  function applyProject(info: { root: string; name: string; files: MarkdownFile[] }) {
+  function applyProject(info: ProjectInfo) {
     setProjectRoot(info.root);
     setProjectName(info.name);
     setRealFiles(info.files);
     setCurrentFile(info.files[0]?.path || "");
     setLines({});
+    if (info.config) {
+      const cx = (["Simples", "Médio", "Complexo"] as Cx[]).find((c) => c === info.config!.complexity);
+      const agent = (["claude", "codex", "opencode"] as AgentKey[]).find((a) => a === info.config!.agent);
+      setProject({
+        agent: agent || "claude",
+        sdd: info.config.sdd,
+        cx: cx || "Médio",
+      });
+      if (agent) setEnabled((prev) => ({ ...prev, [agent]: true }));
+      setWiz({ agent: agent || "claude", sdd: info.config.sdd, cx: cx || "Médio", name: info.config.name });
+    }
   }
 
   async function submitNewProject() {
@@ -551,7 +579,7 @@ export default function App() {
       return;
     }
     try {
-      const info = await createProject(wizBase, wiz.name, wiz.cx);
+      const info = await createProject(wizBase, wiz.name, wiz.agent, wiz.sdd, wiz.cx);
       applyProject(info);
       setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx });
       setEnabled((prev) => ({ ...prev, [wiz.agent]: true }));
