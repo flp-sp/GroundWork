@@ -132,6 +132,7 @@ export default function App() {
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Record<string, string>>({});
   const [ptyOutputs, setPtyOutputs] = useState<Record<string, string>>({});
+  const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
 
   const [sizes, setSizes] = useState<LayoutSizes>(() => {
     try {
@@ -225,7 +226,7 @@ export default function App() {
           const id = await ptySpawn({ root: projectRoot, command, cols: 120, rows: 24, label: item.label });
           setSessions((prev) => ({ ...prev, [item.key]: id }));
         } catch (e) {
-          setPtyOutputs((prev) => ({ ...prev, [item.key]: String(e) + "\n" }));
+          setSessionErrors((prev) => ({ ...prev, [item.key]: String(e) }));
         }
       }
       const wantedKeys = wanted.map((w) => w.key);
@@ -264,24 +265,30 @@ export default function App() {
     const text = value.trim();
     if (!text) return;
     const id = sessions[key];
-    if (!id) return;
     setAgentInputs((prev) => ({ ...prev, [key]: "" }));
+    if (!id) {
+      setSessionErrors((prev) => ({ ...prev, [key]: "Sessão não iniciada." }));
+      return;
+    }
     try {
       await ptyWrite(id, text + "\r");
     } catch (e) {
-      setPtyOutputs((prev) => ({ ...prev, [key]: (prev[key] || "") + String(e) + "\n" }));
+      setSessionErrors((prev) => ({ ...prev, [key]: String(e) }));
     }
   }
-  async function sendTerm() {
-    const text = termInput.trim();
+  async function sendTerm(value: string) {
+    const text = value.trim();
     if (!text) return;
     const id = sessions.term;
-    if (!id) return;
     setTermInput("");
+    if (!id) {
+      setSessionErrors((prev) => ({ ...prev, term: "Terminal não iniciado." }));
+      return;
+    }
     try {
       await ptyWrite(id, text + "\r");
     } catch (e) {
-      setPtyOutputs((prev) => ({ ...prev, term: (prev.term || "") + String(e) + "\n" }));
+      setSessionErrors((prev) => ({ ...prev, term: String(e) }));
     }
   }
 
@@ -377,7 +384,7 @@ export default function App() {
           {AGENTS[agent].badge ? <b>{AGENTS[agent].badge}</b> : AGENTS[agent].icon} {AGENTS[agent].name}
           {extra}
         </div>
-        <div className="log" style={{ whiteSpace: "pre-wrap" }}>{output || <span style={{ color: "var(--mu)" }}>Sessão iniciada.</span>}</div>
+        <div className="log" style={{ whiteSpace: "pre-wrap" }}>{output || <span style={{ color: sessionErrors[key] ? "#e08a8a" : "var(--mu)" }}>{sessionErrors[key] || "Sessão iniciada."}</span>}</div>
         <input
           className="pill"
           value={agentInputs[key] || ""}
@@ -480,7 +487,7 @@ export default function App() {
         <section className="pn" id="agp" style={{ width: sizes.agent }}>
           <div className="hd">{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></div>
           <div className="log" style={{ whiteSpace: "pre-wrap" }}>
-            {ptyOutputs[sessions.home || ""] || <span style={{ color: "var(--mu)" }}>Sessão iniciada.</span>}
+            {ptyOutputs[sessions.home || ""] || <span style={{ color: sessionErrors.home ? "#e08a8a" : "var(--mu)" }}>{sessionErrors.home || "Sessão iniciada."}</span>}
           </div>
           <input className="pill" value={agentInputs.home || ""} onChange={(e) => setAgentInputs((p) => ({ ...p, home: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") void sendAgent("home", e.currentTarget.value); }} placeholder="Pergunte ou dê uma instrução…" aria-label="Mensagem ao agente" />
         </section>
@@ -776,9 +783,9 @@ export default function App() {
               <div className="hd">Terminal <span className="r"><button className="mini" onClick={() => setTermOpen(false)}>Ocultar</button></span></div>
               <div className="resizer resizer-h" onMouseDown={(e) => startResize("terminal", e, -1, "y")} />
               <div className="log" id="l-t" style={{ whiteSpace: "pre-wrap" }}>
-                {ptyOutputs[sessions.term || ""] || <span style={{ color: "var(--mu)" }}>Terminal pronto.</span>}
+                {ptyOutputs[sessions.term || ""] || <span style={{ color: sessionErrors.term ? "#e08a8a" : "var(--mu)" }}>{sessionErrors.term || "Terminal pronto."}</span>}
               </div>
-              <input className="pill" value={termInput} onChange={(e) => setTermInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void sendTerm(); }} placeholder="$" aria-label="Terminal" />
+              <input className="pill" value={termInput} onChange={(e) => setTermInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void sendTerm(e.currentTarget.value); }} placeholder="$" aria-label="Terminal" />
             </div>
           )}
         </div>
