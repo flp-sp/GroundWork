@@ -38,3 +38,18 @@ export async function saveProjectConfig(root: string, config: ProjectConfig): Pr
 export async function readMarkdown(root: string, rel: string): Promise<string> {
   return invoke<string>("read_markdown", { root, rel });
 }
+
+export type GitChange = { status: string; path: string };
+export type GitStatus = { branch: string; changes: GitChange[] };
+
+export async function gitStatus(root: string): Promise<GitStatus> {
+  return invoke<GitStatus>("git_status", { root });
+}
+
+export async function gitDiff(root: string, path?: string): Promise<string> {
+  return invoke<string>("git_diff", { root, path });
+}
+
+export async function gitCommit(root: string, message: string): Promise<string> {
+  return invoke<string>("git_commit", { root, message });
+}

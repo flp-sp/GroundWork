@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createProject, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
+import { createProject, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
@@ -128,6 +128,9 @@ export default function App() {
   });
   const [commitMsg, setCommitMsg] = useState("");
   const [commitStatus, setCommitStatus] = useState("");
+  const [repoStatus, setRepoStatus] = useState<GitStatus | null>(null);
+  const [diffText, setDiffText] = useState("");
+  const [diffPath, setDiffPath] = useState<string | null>(null);
 
   const [sizes, setSizes] = useState<LayoutSizes>(() => {
     try {
@@ -189,6 +192,22 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    if (mode !== "git" || !projectRoot) return;
+    void (async () => {
+      try {
+        const status = await gitStatus(projectRoot);
+        setRepoStatus(status);
+        const diff = await gitDiff(projectRoot);
+        setDiffText(diff);
+        setCommitStatus("");
+      } catch (e) {
+        setCommitStatus(String(e));
+        setRepoStatus(null);
+      }
+    })();
+  }, [mode, projectRoot]);
 
   useEffect(() => {
     if (!enabled[project.agent]) {
@@ -444,26 +463,51 @@ export default function App() {
     );
   }
 
+  async function selectDiff(path: string | null) {
+    if (!projectRoot) return;
+    setDiffPath(path);
+    try {
+      setDiffText(await gitDiff(projectRoot, path || undefined));
+    } catch (e) {
+      setCommitStatus(String(e));
+    }
+  }
+
+  async function doCommit() {
+    if (!projectRoot) return;
+    setCommitStatus("");
+    try {
+      setCommitStatus(await gitCommit(projectRoot, commitMsg));
+      setCommitMsg("");
+      const status = await gitStatus(projectRoot);
+      setRepoStatus(status);
+      setDiffText(await gitDiff(projectRoot, diffPath || undefined));
+    } catch (e) {
+      setCommitStatus(String(e));
+    }
+  }
+
   function renderGit() {
     return (
       <>
         <aside className="pn" style={{ width: sizes.git, flex: "none" }}>
-          <div className="hd">Controle de versão <span className="r" style={{ color: "var(--mu)", fontWeight: 400 }}>main</span></div>
+          <div className="hd">Controle de versão <span className="r" style={{ color: "var(--mu)", fontWeight: 400 }}>{repoStatus?.branch || "—"}</span></div>
           <input className="pill" style={{ borderRadius: 6, margin: "10px 14px 6px", width: "calc(100% - 28px)" }} placeholder="Mensagem do commit" aria-label="Mensagem do commit" value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
-          <button className="btn" style={{ margin: "4px 14px 12px" }} onClick={() => setCommitStatus(commitMsg.trim() ? "Commit registrado (exemplo, sem integração Git real)" : "Digite uma mensagem.")}>Fazer commit</button>
-          {commitStatus && <div style={{ color: "var(--mu)", fontSize: 12, padding: "0 16px 8px" }}>{commitStatus}</div>}
+          <button className="btn" style={{ margin: "4px 14px 12px" }} onClick={() => void doCommit()}>Fazer commit</button>
+          {commitStatus && <div style={{ color: "var(--mu)", fontSize: 12, padding: "0 16px 8px", whiteSpace: "pre-wrap" }}>{commitStatus}</div>}
           <div style={{ color: "var(--mu)", fontSize: 12, padding: "4px 16px" }}>Alterações</div>
-          <div className="gi"><b>M</b>specs/001-login/requirements.md</div>
-          <div className="gi"><b>M</b>specs/001-login/tasks.md</div>
-          <div className="gi"><b className="a">A</b>specs/001-login/design.md</div>
+          {!projectRoot && <div style={{ color: "var(--mu)", fontSize: 12, padding: "4px 16px" }}>Nenhum projeto aberto</div>}
+          {repoStatus?.changes.map((change) => (
+            <div key={change.path} className={`gi ${diffPath === change.path ? "cur" : ""}`} style={{ cursor: "pointer" }} onClick={() => void selectDiff(change.path)}>
+              <b className={change.status.includes("A") ? "a" : ""}>{change.status.trim() || "M"}</b>{change.path}
+            </div>
+          ))}
+          {repoStatus && repoStatus.changes.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "4px 16px" }}>Nenhuma alteração</div>}
         </aside>
         <section className="pn" style={{ flex: 1 }}>
-          <div className="hd">requirements.md <span style={{ color: "var(--mu)", fontWeight: 400 }}>diff</span></div>
-          <div className="log" style={{ fontSize: 13 }}>
-            <div className="m">@@ Critérios de aceite @@</div>
-            <div style={{ color: "var(--ok)" }}>+ Quando a senha falha 5 vezes, o sistema deve bloquear a conta</div>
-            <div style={{ color: "#e08a8a" }}>- Bloquear após falhas</div>
-            <div className="m" style={{ marginTop: 12 }}>Diff de exemplo (integração Git real pendente).</div>
+          <div className="hd">{diffPath || "diff"} <span style={{ color: "var(--mu)", fontWeight: 400 }}>diff</span></div>
+          <div className="log" style={{ fontSize: 13, whiteSpace: "pre-wrap" }}>
+            {diffText || <span style={{ color: "var(--mu)" }}>Sem alterações para exibir.</span>}
           </div>
         </section>
       </>

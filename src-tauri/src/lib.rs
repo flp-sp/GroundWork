@@ -184,6 +184,75 @@ fn read_markdown(root: &str, rel: &str) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("failed to read file: {}", e))
 }
 
+#[derive(Debug, Serialize)]
+pub struct GitChange {
+    pub status: String,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GitStatus {
+    pub branch: String,
+    pub changes: Vec<GitChange>,
+}
+
+fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to run git: {}", e))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() { "git command failed".into() } else { stderr });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[command]
+fn git_status(root: &str) -> Result<GitStatus, String> {
+    let root_path = canonical_root(root)?;
+    let raw = run_git(&root_path, &["status", "--porcelain=v1", "--branch"])?;
+    let mut branch = String::new();
+    let mut changes = Vec::new();
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            branch = rest.split("...").next().unwrap_or(rest).trim().to_string();
+            continue;
+        }
+        if line.len() < 4 {
+            continue;
+        }
+        let status = line[..2].trim().to_string();
+        let path = line[3..].split(" -> ").last().unwrap_or(&line[3..]).trim().to_string();
+        changes.push(GitChange { status, path });
+    }
+    Ok(GitStatus { branch, changes })
+}
+
+#[command]
+fn git_diff(root: &str, path: Option<String>) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    match path {
+        Some(p) => {
+            let rel = safe_file_path(&root_path, &p)?;
+            let rel_str = rel.strip_prefix(&root_path).map_err(|_| "invalid path".to_string())?;
+            let arg = rel_str.to_string_lossy().into_owned();
+            run_git(&root_path, &["diff", "HEAD", "--", &arg])
+        }
+        None => run_git(&root_path, &["diff", "HEAD"]),
+    }
+}
+
+#[command]
+fn git_commit(root: &str, message: &str) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    if message.trim().is_empty() {
+        return Err("commit message cannot be empty".into());
+    }
+    run_git(&root_path, &["commit", "-am", message])
+}
+
 #[command]
 fn read_project_config(root: &str) -> Result<Option<ProjectConfig>, String> {
     let root_path = canonical_root(root)?;
@@ -201,7 +270,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, read_project_config, save_project_config])
+        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, read_project_config, save_project_config, git_status, git_diff, git_commit])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
