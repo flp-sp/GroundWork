@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Groundwork (protótipo)</title>
+<style>
+:root{--bg:#171610;--pn:#1d1c14;--ln:#373d49;--ln2:#2a2e38;--pill:#3a404a;--tx:#ece9df;--mu:#8b8d93;--ac:#8fb4e8;--ok:#7fc79a;--wr:#e0b45c}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--tx);font:14px/1.5 "Segoe UI","Noto Sans",system-ui,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+#app{display:grid;grid-template-rows:28px 1fr 24px;height:100%}
+#top{border-bottom:2px solid var(--ln);display:flex;align-items:center;padding:0 12px;color:var(--mu);font-size:12px;gap:8px}
+#row{display:grid;grid-template-columns:64px 1fr;min-height:0}
+#bar{border-right:2px solid var(--ln);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:4px}
+#bar button{width:64px;height:52px;background:none;border:0;border-left:3px solid transparent;color:var(--mu);cursor:pointer;font-size:22px}
+#bar button:hover{color:var(--tx)}#bar button.on{color:var(--tx);border-left-color:var(--ac);background:#0f0f0a}
+#bar .sp{flex:1}
+#bar b{font:700 15px/1 monospace;border:2px solid currentColor;border-radius:4px;padding:2px 5px}
+#work{display:grid;grid-template-rows:1fr auto;min-width:0;min-height:0}
+#main{min-height:0;min-width:0;display:flex}
+.pn{background:var(--pn);border:0;min-width:0;min-height:0;display:flex;flex-direction:column}
+.pn+.pn{border-left:2px solid var(--ln)}
+.hd{padding:10px 16px;font-weight:600;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--ln2)}
+.hd .r{margin-left:auto;display:flex;gap:6px}
+.mini{background:none;border:1px solid var(--ln);border-radius:5px;padding:2px 9px;cursor:pointer;color:var(--mu);font-size:12px}
+.mini:hover,.mini.on{color:var(--tx);border-color:var(--ac)}
+#tree{width:250px;flex:none;padding:8px 0;overflow:auto}
+.ti{padding:3px 14px;cursor:pointer;white-space:nowrap;color:#cfccc2}
+.ti:hover{background:#26251b}.ti.cur{background:#2c3140;color:#fff}
+#ed{flex:1;overflow:auto}
+#doc{max-width:760px;margin:0 auto;padding:18px 28px 80px}
+.blk{padding:2px 6px;border-radius:4px;min-height:24px;cursor:text}
+.blk:hover{background:#1f1e16}
+.blk h1{font-size:28px;line-height:1.25;margin:10px 0 4px}.blk h2{font-size:21px;margin:8px 0 2px}.blk h3{font-size:17px;margin:6px 0 0}
+.blk.q{border-left:3px solid var(--ac);padding-left:12px;color:#c9c6bb}
+.blk.li{padding-left:28px;position:relative}.blk.li:before{content:attr(data-m);position:absolute;left:8px;color:var(--mu)}
+.blk.tk{padding-left:30px;position:relative}.blk.tk i{position:absolute;left:8px;top:6px;width:14px;height:14px;border:1.5px solid var(--mu);border-radius:3px}
+.blk.tk.d i{background:var(--ok);border-color:var(--ok)}.blk.tk.d span{text-decoration:line-through;color:var(--mu)}
+.blk code{background:#2a2a20;padding:1px 5px;border-radius:4px;font:13px monospace}
+.blk textarea{width:100%;background:#12120c;border:1px solid var(--ac);border-radius:4px;padding:2px 6px;font:13px/1.5 monospace;resize:none;outline:0;overflow:hidden}
+#agp{width:340px;flex:none}
+.log{flex:1;overflow:auto;padding:12px 16px;font:13px/1.55 monospace;color:#cfccc2}
+.log .u{color:var(--ac)}.log .m{color:var(--mu)}
+.pill{margin:8px 16px 16px;background:var(--pill);border:0;border-radius:24px;padding:12px 20px;outline:0;width:calc(100% - 32px)}
+.pill:focus{box-shadow:0 0 0 2px var(--ac)}
+#term{height:200px;border-top:2px solid var(--ln);background:#12120c;display:flex;flex-direction:column}
+#term .hd{padding:4px 14px;font-weight:400;font-size:12px;color:var(--mu)}
+#term .log{padding:6px 14px}
+#term .pill{border-radius:6px;background:#1e1e16;padding:5px 10px;margin:0 14px 8px;font:13px monospace}
+#st{border-top:2px solid var(--ln);display:flex;align-items:center;padding:0 12px;font-size:12px;color:var(--mu);gap:14px}
+#st button{background:none;border:0;color:var(--mu);cursor:pointer;font-size:12px}#st button:hover{color:var(--tx)}
+#inf{width:270px;flex:none;padding:16px;overflow:auto}
+#inf h4{font-size:13px;margin:14px 0 6px}#inf h4:first-child{margin-top:0}
+.kv{display:flex;justify-content:space-between;font-size:12.5px;color:#cfccc2;padding:2px 0}.kv span:first-child{color:var(--mu)}
+.meter{height:8px;background:var(--pill);border-radius:4px;overflow:hidden;margin:4px 0}.meter i{display:block;height:100%;background:var(--ac)}
+.tg{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;padding:3px 0}
+.sw{width:30px;height:16px;border-radius:9px;background:var(--pill);position:relative;cursor:pointer;border:0}
+.sw:after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on{background:var(--ac)}.sw.on:after{left:16px}
+.pg{padding:26px 34px;overflow:auto;flex:1;max-width:760px}
+.pg h2{font-size:22px;margin-bottom:4px}.pg p.s{color:var(--mu);margin-bottom:18px}
+.fd{margin:14px 0}.fd label{display:block;color:var(--mu);font-size:12.5px;margin-bottom:5px}
+.fd select,.fd input{background:var(--pill);border:0;border-radius:6px;padding:8px 12px;min-width:260px;outline:0}
+.seg{display:flex;gap:6px}.seg button{background:var(--pill);border:1px solid transparent;border-radius:6px;padding:7px 16px;cursor:pointer}.seg button.on{border-color:var(--ac)}
+.btn{background:var(--ac);color:#10131a;border:0;border-radius:6px;padding:9px 20px;font-weight:600;cursor:pointer}
+pre.pv{background:#12120c;border:1px solid var(--ln2);border-radius:6px;padding:12px 16px;font:12.5px/1.5 monospace;color:#cfccc2}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--ln2);padding:0 16px}.tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:10px 14px;cursor:pointer;color:var(--mu)}.tabs button.on{color:var(--tx);border-color:var(--ac)}
+.gi{display:flex;gap:10px;padding:3px 16px;font-size:13px}.gi b{color:var(--wr);width:14px}.gi b.a{color:var(--ok)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+</style></head><body>
+<div id="app">
+<div id="top">Groundwork <span>— loja-online</span></div>
+<div id="row"><nav id="bar"></nav><div id="work"><div id="main"></div><div id="term"></div></div></div>
+<div id="st"></div>
+</div>
+<script>
+const AG={claude:{n:"Claude",ic:"✺"},codex:{n:"Codex",ic:"◎"},opencode:{n:"OpenCode",ic:"<b>O</b>"}};
+const S={mode:"home",app:{claude:true,codex:true,opencode:false},proj:{agent:"claude",sdd:"Kiro",cx:"Médio"},
+ term:true,split:false,pane2:"codex",tab:"app",cur:"specs/001-login/requirements.md",edit:-1,open:{specs:1,"specs/001-login":1,steering:1},
+ wiz:{agent:"claude",sdd:"Kiro",cx:"Médio"}};
+const F={
+"constitution.md":"# Constituição\n> Princípios que valem para todas as features.\n- Testes antes de merge\n- Nada de segredos no repositório",
+"steering/product.md":"# Produto\nLoja online para pequenos varejistas.",
+"steering/tech.md":"# Tecnologia\n- Next.js\n- PostgreSQL",
+"steering/structure.md":"# Estrutura\nCódigo em `src/`, testes em `tests/`.",
+"specs/001-login/requirements.md":"# Login com e-mail\nO usuário entra com e-mail e senha.\n## Critérios de aceite\n- Quando o e-mail é válido, o sistema **deve** criar a sessão\n- Quando a senha falha 5 vezes, o sistema *deve* bloquear a conta\n1. Primeiro passo do fluxo\n2. Segundo passo do fluxo\n> Isso é uma citação: clique em qualquer linha para editar\n- [x] Escrever requisitos\n- [ ] Revisar design",
+"specs/001-login/design.md":"# Design do login\nSessão em cookie `httpOnly`.",
+"specs/001-login/tasks.md":"# Tarefas\n- [x] Criar tabela de usuários\n- [ ] Rota POST /login\n- [ ] Tela de login"};
+const L={};Object.keys(F).forEach(k=>L[k]=F[k].split("\n"));
+const $=s=>document.querySelector(s),esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+const inl=s=>esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/\*([^*]+)\*/g,"<i>$1</i>");
+function blk(t,i){let m;
+ if(m=t.match(/^(#{1,3}) (.*)/))return`<h${m[1].length}>${inl(m[2])}</h${m[1].length}>`;
+ if(m=t.match(/^- \[([ x])\] (.*)/))return`<div class="tk ${m[1]=="x"?"d":""}"><i></i><span>${inl(m[2])}</span></div>`;
+ if(m=t.match(/^[-*] (.*)/))return`<div class="li" data-m="•">${inl(m[1])}</div>`;
+ if(m=t.match(/^(\d+)\. (.*)/))return`<div class="li" data-m="${m[1]}.">${inl(m[2])}</div>`;
+ if(m=t.match(/^> ?(.*)/))return`<div class="q">${inl(m[1])}</div>`;
+ return t.trim()?`<div>${inl(t)}</div>`:"<div>&nbsp;</div>"}
+const cls=t=>/^- \[/.test(t)?"tk":/^([-*]|\d+\.) /.test(t)?"li":/^>/.test(t)?"q":"";
+function renderDoc(){const ls=L[S.cur];if(!ls)return;
+ $("#doc").innerHTML=ls.map((t,i)=>i==S.edit?`<div class="blk"><textarea rows="1" data-i="${i}">${esc(t)}</textarea></div>`:
+  `<div data-i="${i}" class="blk ${cls(t)}">${blk(t,i).replace(/^<div class="(tk[^"]*|li|q)"( data-m="[^"]*")?>/,(a)=>a.replace(/^<div /,"<span ")).replace(/<span class="[^"]*"( data-m="[^"]*")?>/,"").replace(/<\/div>$/,"")}</div>`).join("");
+ // simpler: re-wrap lists and tasks
+ document.querySelectorAll("#doc .blk[data-i]").forEach(el=>{const t=ls[+el.dataset.i];let m;
+  el.className="blk "+cls(t)+(/^- \[x\]/.test(t)?" d":"");
+  if(m=t.match(/^(\d+)\./))el.dataset.m=m[1]+".";else if(cls(t)=="li")el.dataset.m="•";
+  el.innerHTML=cls(t)=="tk"?`<i></i><span>${inl(t.replace(/^- \[.\] /,""))}</span>`:cls(t)=="li"?inl(t.replace(/^([-*]|\d+\.) /,"")):cls(t)=="q"?inl(t.replace(/^> ?/,"")):blk(t);
+  if(cls(t)=="tk"&&/\[x\]/.test(t))el.classList.add("d")});
+ const ta=$("#doc textarea");if(ta){ta.style.height="auto";ta.style.height=ta.scrollHeight+"px";ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length)}}
+function tree(){const keys=Object.keys(F).sort(),out=[],seen={};
+ keys.forEach(k=>{const p=k.split("/");let path="";p.forEach((s,d)=>{const prev=path;path=path?path+"/"+s:s;if(d<p.length-1){if(seen[path])return;seen[path]=1;
+  if(!prev||S.open[prev])out.push(`<div class="ti" style="padding-left:${14+d*14}px" data-fold="${path}">${S.open[path]?"▾":"▸"} ${s}</div>`)}
+  else if(!prev||S.open[prev])out.push(`<div class="ti ${path==S.cur?"cur":""}" style="padding-left:${14+d*14}px" data-file="${path}">${s}</div>`)})});return out.join("")}
+function log(id,pre){return`<div class="log" id="${id}">${pre}</div>`}
+const MSG='<div class="m">sessão iniciada · modelo demonstrativo</div>';
+function agentPane(id,prov,x){return`<section class="pn" style="flex:1"><div class="hd">${AG[prov].ic} ${AG[prov].n}${x||""}</div>${log("l-"+id,MSG)}<input class="pill ain" data-log="l-${id}" placeholder="Pergunte ou dê uma instrução…" aria-label="Mensagem ao agente"></section>`}
+function info(prov){return`<aside class="pn" id="inf"><h4>Tokens</h4><div class="meter"><i style="width:38%"></i></div><div class="kv"><span>Contexto</span><span>76k / 200k</span></div><div class="kv"><span>Entrada</span><span>61.200</span></div><div class="kv"><span>Saída</span><span>14.800</span></div>
+<h4>Info</h4><div class="kv"><span>Agente</span><span>${AG[prov].n}</span></div><div class="kv"><span>Modelo</span><span>—</span></div><div class="kv"><span>Pasta</span><span>~/loja-online</span></div><div class="kv"><span>Sessão</span><span>a41f</span></div>
+<h4>MCPs</h4>${["filesystem","github","postgres"].map((m,i)=>`<div class="tg"><span>${m}</span><button class="sw ${i<2?"on":""}" data-sw aria-label="${m}"></button></div>`).join("")}<p class="m" style="color:var(--mu);font-size:11.5px;margin-top:12px">Valores de exemplo. Os reais dependem do que cada agente expõe.</p></aside>`}
+function home(){const p=S.proj.agent;return`<aside class="pn" id="tree"><div class="hd" style="padding:4px 14px;border:0;color:var(--mu);font-size:12px">Markdown <span class="r"><button class="mini" data-go="wiz">Novo projeto</button></span></div>${tree()}</aside>
+<section class="pn" id="ed" style="flex:1"><div class="hd">${S.cur.replace(/\//g," / ")}</div><div id="doc"></div></section>
+<section class="pn" id="agp"><div class="hd">${AG[p].ic} ${AG[p].n} <span style="color:var(--mu);font-weight:400">agente principal</span></div>${log("l-home",MSG)}<input class="pill ain" data-log="l-home" placeholder="Pergunte ou dê uma instrução…" aria-label="Mensagem ao agente"></section>`}
+function agentView(prov){const on=Object.keys(AG).filter(k=>S.app[k]);
+ return S.split?agentPane("a",prov,'<span class="r"><button class="mini on" data-split>Dividir</button></span>')+agentPane("b",S.pane2,`<span class="r"><select class="mini" data-p2>${on.map(k=>`<option value="${k}" ${k==S.pane2?"selected":""}>${AG[k].n}</option>`).join("")}</select></span>`)
+ :agentPane("a",prov,'<span class="r"><button class="mini" data-split>Dividir</button></span>')+info(prov)}
+const TREES={Simples:".groundwork/\n├── project.md\n└── specs/\n    └── 001-feature/\n        ├── spec.md\n        └── tasks.md",
+Médio:".groundwork/\n├── constitution.md\n├── steering/ (product, tech, structure)\n└── specs/\n    └── 001-feature/\n        ├── requirements.md\n        ├── design.md\n        └── tasks.md",
+Complexo:".groundwork/\n├── project.md · constitution.md\n├── steering/\n├── planning/ (prd, architecture, epics, decisions/)\n├── specs/<capacidade>/spec.md\n├── changes/<id>/ (proposal, design, tasks, deltas)\n└── archive/"};
+const seg=(k,o,v)=>`<div class="seg">${o.map(x=>`<button class="${v==x?"on":""}" data-seg="${k}" data-v="${x}">${x}</button>`).join("")}</div>`;
+const sel=(k,o,v)=>`<select data-sel="${k}">${o.map(x=>`<option ${x==v?"selected":""}>${x}</option>`).join("")}</select>`;
+const AGS=["claude","codex","opencode"];
+function wiz(){const w=S.wiz;return`<div class="pg"><h2>Novo projeto</h2><p class="s">Configurações deste projeto. As do aplicativo ficam em Configurações.</p>
+<div class="fd"><label>Nome</label><input value="loja-online" aria-label="Nome"></div>
+<div class="fd"><label>Agente principal</label>${seg("agent",AGS.map(a=>AG[a].n),AG[w.agent].n)}</div>
+<div class="fd"><label>Tipo de SDD</label>${sel("sdd",["Spec Kit","Kiro","OpenSpec","BMAD","Groundwork"],w.sdd)}</div>
+<div class="fd"><label>Complexidade</label>${seg("cx",["Simples","Médio","Complexo"],w.cx)}</div>
+<div class="fd"><label>Estrutura que será criada</label><pre class="pv">${TREES[w.cx]}</pre></div>
+<button class="btn" data-create>Criar projeto</button></div>`}
+function settings(){const t=S.tab;let b;
+ if(t=="app")b=`<h2>Aplicativo</h2><p class="s">Vale para todos os projetos.</p><div class="fd"><label>Agentes disponíveis (cada um ganha uma tela na barra lateral)</label>${AGS.map(a=>`<div class="tg" style="max-width:300px"><span>${AG[a].n}</span><button class="sw ${S.app[a]?"on":""}" data-app="${a}" aria-label="${AG[a].n}"></button></div>`).join("")}</div>`;
+ else b=`<h2>Projeto</h2><p class="s">Vale só para loja-online.</p><div class="fd"><label>Agente principal</label>${seg("pagent",AGS.filter(a=>S.app[a]).map(a=>AG[a].n),AG[S.proj.agent].n)}</div><div class="fd"><label>Tipo de SDD</label>${sel("psdd",["Spec Kit","Kiro","OpenSpec","BMAD","Groundwork"],S.proj.sdd)}</div><div class="fd"><label>Complexidade</label>${seg("pcx",["Simples","Médio","Complexo"],S.proj.cx)}</div>`;
+ return`<div style="flex:1;display:flex;flex-direction:column"><div class="tabs"><button class="${t=="app"?"on":""}" data-tab="app">Aplicativo</button><button class="${t=="proj"?"on":""}" data-tab="proj">Projeto</button></div><div class="pg">${b}</div></div>`}
+function git(){return`<aside class="pn" style="width:300px;flex:none"><div class="hd">Controle de versão <span class="r" style="color:var(--mu);font-weight:400">main</span></div><input class="pill" style="border-radius:6px;margin:10px 14px 6px;width:calc(100% - 28px)" placeholder="Mensagem do commit" aria-label="Mensagem do commit"><button class="btn" style="margin:4px 14px 12px" data-commit>Fazer commit</button><div style="color:var(--mu);font-size:12px;padding:4px 16px">Alterações</div>
+<div class="gi"><b>M</b>specs/001-login/requirements.md</div><div class="gi"><b>M</b>specs/001-login/tasks.md</div><div class="gi"><b class="a">A</b>specs/001-login/design.md</div></aside>
+<section class="pn" style="flex:1"><div class="hd">requirements.md <span style="color:var(--mu);font-weight:400">diff</span></div><div class="log" style="font-size:13px"><div class="m">@@ Critérios de aceite @@</div><div style="color:var(--ok)">+ Quando a senha falha 5 vezes, o sistema deve bloquear a conta</div><div style="color:#e08a8a">- Bloquear após falhas</div></div></section>`}
+function nav(){const on=Object.keys(AG).filter(k=>S.app[k]);
+ $("#bar").innerHTML=[["home","⌂","Início"],...on.map(k=>[k,AG[k].ic,AG[k].n]),["git","⑂","Git"]].map(([m,i,t])=>`<button class="${S.mode==m?"on":""}" data-go="${m}" title="${t}" aria-label="${t}">${i}</button>`).join("")+`<div class="sp"></div><button class="${S.mode=="settings"?"on":""}" data-go="settings" title="Configurações" aria-label="Configurações">⚙</button>`}
+function termHtml(){$("#term").style.display=S.term?"flex":"none";
+ $("#term").innerHTML=`<div class="hd">Terminal <span class="r"><button class="mini" data-term>Ocultar</button></span></div>${log("l-t",'<div class="m">~/loja-online</div>')}<input class="pill ain" data-log="l-t" data-sh placeholder="$" aria-label="Terminal">`}
+function status(){$("#st").innerHTML=`<span>${S.proj.sdd} · ${S.proj.cx}</span><span>⑂ main</span><span style="flex:1"></span><button data-term>${S.term?"Ocultar":"Mostrar"} terminal (Ctrl+')</button>`}
+function draw(){nav();status();const m=S.mode;
+ $("#main").innerHTML=m=="home"?home():m=="git"?git():m=="wiz"?wiz():m=="settings"?settings():agentView(m);
+ if(m=="home")renderDoc()}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-go],[data-file],[data-fold],[data-seg],[data-app],[data-tab],[data-split],[data-term],[data-sw],[data-create],[data-commit],.blk");if(!t)return;const d=t.dataset;
+ if(d.go){S.mode=d.go;return draw()}
+ if(d.file){S.cur=d.file;S.edit=-1;return draw()}
+ if(d.fold!=null){S.open[d.fold]=!S.open[d.fold];return draw()}
+ if(d.tab){S.tab=d.tab;return draw()}
+ if(d.app){const a=d.app;if(S.app[a]&&Object.values(S.app).filter(Boolean).length==1)return;S.app[a]=!S.app[a];if(!S.app[S.proj.agent])S.proj.agent=AGS.find(k=>S.app[k]);return draw()}
+ if(d.seg){const v=AGS.find(a=>AG[a].n==d.v)||d.v,k=d.seg;if(k=="agent")S.wiz.agent=v;else if(k=="cx")S.wiz.cx=v;else if(k=="pagent")S.proj.agent=v;else if(k=="pcx")S.proj.cx=v;return draw()}
+ if(t.hasAttribute("data-split")){S.split=!S.split;return draw()}
+ if(t.hasAttribute("data-term")){S.term=!S.term;termHtml();return status()}
+ if(t.hasAttribute("data-sw"))return t.classList.toggle("on");
+ if(t.hasAttribute("data-create")){S.proj={...S.wiz};S.app[S.wiz.agent]=true;S.mode="home";return draw()}
+ if(t.hasAttribute("data-commit")){t.textContent="Commit feito (exemplo)";return}
+ if(t.classList.contains("blk")&&t.dataset.i!=null&&S.edit!=+t.dataset.i){S.edit=+t.dataset.i;renderDoc()}});
+document.addEventListener("change",e=>{const t=e.target;if(t.dataset.sel){const k=t.dataset.sel;if(k=="sdd")S.wiz.sdd=t.value;if(k=="psdd")S.proj.sdd=t.value;draw()}if(t.hasAttribute("data-p2")){S.pane2=t.value;draw()}});
+document.addEventListener("input",e=>{const t=e.target;if(t.tagName=="TEXTAREA"&&t.dataset.i!=null){L[S.cur][+t.dataset.i]=t.value;t.style.height="auto";t.style.height=t.scrollHeight+"px"}});
+document.addEventListener("keydown",e=>{const t=e.target;
+ if((e.ctrlKey||e.metaKey)&&e.key=="'"){e.preventDefault();S.term=!S.term;termHtml();return status()}
+ if(t.classList.contains("ain")&&e.key=="Enter"&&t.value.trim()){const lg=document.getElementById(t.dataset.log),v=t.value;t.value="";
+  lg.insertAdjacentHTML("beforeend",`<div class="u">${t.hasAttribute("data-sh")?"$":"›"} ${esc(v)}</div><div class="m">${t.hasAttribute("data-sh")?"(terminal de exemplo)":"(resposta de exemplo)"}</div>`);lg.scrollTop=1e9;return}
+ if(t.tagName=="TEXTAREA"&&t.dataset.i!=null){const i=+t.dataset.i,ls=L[S.cur];
+  if(e.key=="Enter"){e.preventDefault();const m=ls[i].match(/^(- |\d+\. |> |- \[ \] )/),c=m&&ls[i].length>m[0].length?(m[0].match(/^\d+/)?(+m[0].match(/^\d+/)[0]+1)+". ":m[0].replace("[x]","[ ]")):"";ls.splice(i+1,0,c);S.edit=i+1;renderDoc()}
+  else if(e.key=="Backspace"&&!t.value&&ls.length>1){e.preventDefault();ls.splice(i,1);S.edit=Math.max(0,i-1);renderDoc()}
+  else if(e.key=="ArrowUp"&&i>0){e.preventDefault();S.edit=i-1;renderDoc()}
+  else if(e.key=="ArrowDown"&&i<ls.length-1){e.preventDefault();S.edit=i+1;renderDoc()}
+  else if(e.key=="Escape"){S.edit=-1;renderDoc()}}});
+document.addEventListener("focusout",e=>{if(e.target.tagName=="TEXTAREA"&&e.target.dataset.i!=null)setTimeout(()=>{if(!document.activeElement||document.activeElement.tagName!="TEXTAREA"){S.edit=-1;renderDoc()}},0)});
+termHtml();draw();
+</script></body></html>

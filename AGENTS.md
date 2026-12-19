@@ -1,0 +1,140 @@
+# AGENTS.md
+
+Instruções para agentes de código que trabalham no **Groundwork** (nome de trabalho).
+Este arquivo registra as decisões já tomadas. Leia antes de propor ou implementar qualquer coisa.
+
+## Regras de trabalho com o dono do projeto
+
+- **Não infira.** Se algo não estiver registrado aqui nem nos arquivos de referência, pergunte antes de implementar.
+- Separe sempre o que é **decisão** (seção 3 a 8) do que é **suposição** ou **pendência** (seção 9 e 10).
+- Se uma decisão nova for tomada em conversa, atualize este arquivo.
+- Idioma da conversa e da documentação: português (Brasil).
+
+## 1. O que é o produto
+
+Um "VS Code voltado para SDD" (Spec-Driven Development). É um editor e inspetor de projeto onde a **spec é o artefato principal**, não o código.
+
+- O app mostra **apenas arquivos markdown** e **arquivos de configuração**. O código-fonte não aparece.
+- A edição de markdown é **live preview em tempo real, no estilo Obsidian**: o texto é renderizado enquanto se edita (citação vira citação, lista vira lista etc.).
+- O público inclui quem faz vibe coding e quer estrutura.
+
+## 2. Plataforma
+
+- **Aplicativo desktop com Electron.** O motivo é facilitar a renderização do markdown.
+- Ponto de atenção registrado: **verificar a compatibilidade com o terminal** (terminal embutido e CLIs dos agentes dentro do Electron).
+- Tema escuro nos protótipos atuais. Não há decisão sobre tema claro.
+
+## 3. Estrutura de telas (modos)
+
+São **modos diferentes do mesmo app**, escolhidos pela barra de ícones lateral. **Ainda vão existir mais modos** além dos listados.
+
+### 3.1 Home
+Tela principal. Contém:
+- **Árvore de arquivos**, mostrando **todos os arquivos markdown** do projeto.
+- **Editor markdown** com live preview.
+- **Painel do agente principal**, com um único agente: o escolhido nas **configurações do projeto**.
+- **Terminal normal** (ver 3.4).
+
+### 3.2 Telas de agente (Claude, OpenAI, OpenCode)
+- Cada tela é a **versão expandida do agente** que aparece na Home.
+- Os ícones na barra lateral são: Claude, OpenAI e OpenCode (representado por um "O").
+- **Cada ícone só aparece se o provedor correspondente estiver habilitado nas configurações do aplicativo.**
+- O painel de informações mostra **todas as informações relevantes do agente que for possível obter**. O protótipo mostra três grupos: **Tokens**, **Info** e **MCPs**.
+- É possível **dividir a tela em duas sessões**. As duas sessões podem ser de **agentes diferentes**. Na versão atual do protótipo, a divisão esconde o painel de informações (como no layout original).
+
+### 3.3 Git
+- Tela de gerenciamento de versionamento, **no estilo do VS Code** (alterações, mensagem de commit, diff).
+
+### 3.4 Terminal comum
+- Existe um **terminal normal**, separado dos agentes.
+- Fica no **canto inferior da área de trabalho**, acessível **a qualquer momento**.
+- É **ocultável**, como no VS Code.
+
+### 3.5 Configurações e novo projeto
+Ver seção 5.
+
+## 4. Agentes
+
+- Provedores previstos: **Claude**, **OpenAI (Codex)** e **OpenCode**.
+- Abordagem **CLI-first sempre que possível**.
+- Há ressalva registrada: **alguns agentes, como o Codex, podem não ter suporte a CLI**. Ainda não há decisão sobre como tratar esses casos (ver pendências).
+- O que aparece no painel do agente deve vir do que cada agente realmente expõe. Os valores de tokens, MCPs e informações no protótipo são **exemplos**.
+
+## 5. Configurações: duas camadas separadas
+
+Há uma diferença deliberada entre configuração **do aplicativo** e configuração **do projeto**. Não misture.
+
+| Camada | Escopo | O que define (decidido) |
+|---|---|---|
+| **Aplicativo** | Vale para todos os projetos | Quais provedores de agente estão habilitados (controla os ícones da barra lateral) |
+| **Projeto** | Vale só para o projeto aberto | Agente principal (aparece na Home), tipo de SDD, complexidade |
+
+### Criação de novo projeto
+Ao criar um projeto, o usuário define:
+1. **Agente primário**
+2. **Tipo de SDD**
+3. **Estrutura** que será usada
+4. **Complexidade**
+
+## 6. SDD: base de conhecimento
+
+Detalhes completos em `spec-knowledge.md`. Resumo do que foi adotado como direção:
+
+- Referências estudadas: **GitHub Spec Kit**, **Kiro**, **OpenSpec** e **BMAD**.
+- Três níveis de rigor: spec-first, spec-anchored e spec-as-source. **Spec-as-source está fora do escopo.**
+- Tríade comum a todas: requisitos (o quê), design (como) e tasks (passos).
+
+### Perfis de complexidade
+Os perfis abaixo são uma **síntese nossa** (não um padrão externo). Detalhes e árvores de pastas em `spec-knowledge.md`, seção 5.
+
+| Perfil | Nível | Resumo |
+|---|---|---|
+| **Simples** | spec-first | `project.md` + `specs/NNN-feature/` com `spec.md` e `tasks.md` |
+| **Médio** | spec-anchored leve | `constitution.md` + `steering/` (product, tech, structure) + `specs/NNN-feature/` com requirements, design e tasks |
+| **Complexo** | spec-anchored completo | Tudo do Médio + `planning/` (PRD, arquitetura, épicos, decisões) + `specs/` por capacidade + `changes/` com deltas + `archive/` |
+
+Requisito de design: o usuário deve poder **subir de perfil** (Simples, Médio, Complexo) sem refazer o projeto.
+
+## 7. Nome do produto
+
+- **Groundwork** é o nome de trabalho em uso (o material enviado se chama GroundWork).
+- Foi considerado também **Groundwork Studio** como nome completo. **O nome definitivo ainda não foi fechado.** Não presuma disponibilidade de domínio, repositório ou marca: isso nunca foi verificado.
+
+## 8. Protótipo
+
+Arquivo: `groundwork-prototype.html` (HTML único, clicável, sem dependências externas).
+
+- O dono do projeto quer o protótipo em **HTML para que o agente consiga "ver" a tela**. Abra e inspecione o arquivo em vez de depender de descrição.
+- Contém: Home, telas de agente (com divisão em duas sessões), Git, Configurações (Aplicativo e Projeto), Novo projeto e terminal ocultável (atalho `Ctrl+'`).
+- Os três wireframes originais (`1.png`, `2.png`, `3.png`) são a referência visual de partida: paleta escura de tom quente com bordas em cinza-azulado, campos de entrada em formato de pílula e barra lateral de ícones à esquerda.
+- **Limitações conhecidas do protótipo:** dados de exemplo, ícones de substituição (não são os logos reais), sem progresso de tasks, sem validação de estrutura, sem criação de arquivos pela árvore. Não foi testado em navegador ao ser entregue.
+
+## 9. Suposições feitas no protótipo (não confirmadas)
+
+Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tratá-las como decisão.**
+
+1. A **casa** é o ícone de Início. O **quadrado destacado** do wireframe original foi removido porque seu significado não foi esclarecido.
+2. O acesso às **Configurações** é um ícone de engrenagem no rodapé da barra lateral.
+3. A lista de **tipos de SDD** é: Spec Kit, Kiro, OpenSpec, BMAD e "Groundwork".
+4. A prévia da **estrutura** no novo projeto muda apenas com a complexidade, não com o tipo de SDD.
+5. O painel de agente é desenhado como terminal. O que aparece para agentes sem CLI não foi definido.
+
+## 10. Decisões em aberto
+
+1. **Compatibilidade vs formato próprio:** abrir projetos de `.kiro/`, `.specify/` + `specs/` e `openspec/` ou usar um formato próprio (`.groundwork/`, nome provisório). Possível meio-termo: formato próprio por padrão com leitura e importação dos existentes.
+2. **Nome definitivo** do produto.
+3. **Como tratar agentes sem CLI** (por exemplo, o Codex): chat próprio, API ou outra abordagem.
+4. **Como a "estrutura" é escolhida** na criação do projeto: lista separada ou derivada do tipo de SDD.
+5. **Formato dos requisitos:** EARS (Kiro) ou Given/When/Then (OpenSpec).
+6. **Idioma dos templates:** português, inglês ou configurável.
+7. **Integração com agentes:** o app só edita as specs ou também dispara comandos (gerar tasks, implementar etc.).
+8. **Quais serão os próximos modos** da barra lateral, além dos listados.
+9. **Funcionalidades de SDD ainda fora do protótipo:** progresso de tasks por feature, validação estrutural (por exemplo, requisito sem cenário), criação de arquivos pela árvore.
+
+## 11. Arquivos de referência
+
+| Arquivo | Conteúdo |
+|---|---|
+| `spec-knowledge.md` | Pesquisa sobre estruturas de SDD, comparativo e perfis Simples, Médio e Complexo |
+| `groundwork-prototype.html` | Protótipo clicável das telas |
+| `GroundWork.zip` (`1.png`, `2.png`, `3.png`) | Wireframes originais do dono do projeto |
