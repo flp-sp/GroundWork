@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { openProject, pickProjectRoot, readMarkdown, type MarkdownFile } from "./lib/tauri";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
@@ -139,6 +140,12 @@ export default function App() {
   });
   const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number; axis: "x" | "y" } | null>(null);
 
+  const [projectRoot, setProjectRoot] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState("");
+  const [realFiles, setRealFiles] = useState<MarkdownFile[]>([]);
+  const [loadError, setLoadError] = useState("");
+  const [wizRoot, setWizRoot] = useState("");
+
   useEffect(() => {
     try {
       localStorage.setItem("groundwork.layout.sizes", JSON.stringify(sizes));
@@ -244,7 +251,22 @@ export default function App() {
     }
   }
 
-  const tree = useMemo(() => buildTree(Object.keys(lines)), [lines]);
+  const treePaths = projectRoot ? realFiles.map((f) => f.path) : [];
+  const tree = useMemo(() => buildTree(treePaths), [treePaths]);
+
+  async function selectFile(path: string) {
+    setCurrentFile(path);
+    setEditLine(null);
+    if (projectRoot) {
+      try {
+        const content = await readMarkdown(projectRoot, path);
+        setLines((prev) => ({ ...prev, [path]: content.split("\n") }));
+      } catch (e) {
+        setLoadError(String(e));
+      }
+    }
+  }
+
   const visibleTree = tree.filter((node) => {
     const parent = node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : "";
     if (!parent) return true;
@@ -331,6 +353,8 @@ export default function App() {
             Markdown
             <span className="r"><button className="mini" onClick={() => setMode("wiz")}>Novo projeto</button></span>
           </div>
+          {!projectRoot && <div style={{ color: "var(--mu)", fontSize: 12, padding: "8px 14px" }}>Nenhum projeto aberto</div>}
+          {loadError && <div style={{ color: "#e08a8a", fontSize: 12, padding: "4px 14px" }}>{loadError}</div>}
           {visibleTree.map((node) => {
             if (node.kind === "dir") {
               const isOpen = !!openDirs[node.path];
@@ -342,7 +366,7 @@ export default function App() {
             }
             return (
               <div key={node.path} className={`ti ${node.path === currentFile ? "cur" : ""}`} style={{ paddingLeft: 14 + node.depth * 14 }}
-                onClick={() => { setCurrentFile(node.path); setEditLine(null); }}>
+                onClick={() => void selectFile(node.path)}>
                 {node.label}
               </div>
             );
@@ -350,9 +374,11 @@ export default function App() {
         </aside>
         <div className="resizer" onMouseDown={(e) => startResize("tree", e, 1)} />
         <section className="pn" id="ed" style={{ flex: 1 }}>
-          <div className="hd">{currentFile.replace(/\//g, " / ")}</div>
+          <div className="hd">{projectRoot ? currentFile.replace(/\//g, " / ") : "Nenhum projeto aberto"}</div>
           <div id="doc">
-            {fileLines.map((line, i) => {
+            {!projectRoot && <p style={{ color: "var(--mu)", fontSize: 13 }}>Abra um projeto em Novo projeto para visualizar e editar arquivos Markdown.</p>}
+            {projectRoot && fileLines.length === 0 && <p style={{ color: "var(--mu)", fontSize: 13 }}>Selecione um arquivo Markdown na árvore.</p>}
+            {projectRoot && fileLines.map((line, i) => {
               const cls = blockClass(line);
               const done = /^- \[x\]/.test(line);
               return (
@@ -500,12 +526,56 @@ export default function App() {
     );
   }
 
+  async function chooseRoot() {
+    try {
+      const picked = await pickProjectRoot();
+      if (!picked) return;
+      setWizRoot(picked);
+      setLoadError("");
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }
+
+  async function createProject() {
+    setLoadError("");
+    if (!wizRoot) {
+      setLoadError("Selecione a raiz do projeto.");
+      return;
+    }
+    try {
+      const info = await openProject(wizRoot);
+      setProjectRoot(info.root);
+      setProjectName(info.name);
+      setRealFiles(info.files);
+      setCurrentFile(info.files[0]?.path || "");
+      setLines({});
+      if (info.files[0]) {
+        const content = await readMarkdown(info.root, info.files[0].path);
+        setLines({ [info.files[0].path]: content.split("\n") });
+      }
+      setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx });
+      setEnabled((prev) => ({ ...prev, [wiz.agent]: true }));
+      setMode("home");
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }
+
   function renderWiz() {
     return (
       <div className="pg">
-        <h2>Novo projeto</h2>
+        <h2>Novo / Abrir projeto</h2>
         <p className="s">Configurações deste projeto. As do aplicativo ficam em Configurações.</p>
         <div className="fd"><label>Nome</label><input value={wiz.name} aria-label="Nome" onChange={(e) => setWiz((w) => ({ ...w, name: e.target.value }))} /></div>
+        <div className="fd">
+          <label>Raiz do projeto</label>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input value={wizRoot} readOnly aria-label="Raiz do projeto" style={{ minWidth: 360, flex: 1 }} />
+            <button className="mini" onClick={() => void chooseRoot()}>Selecionar pasta</button>
+          </div>
+          <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 4 }}>Somente arquivos .md dentro desta pasta serão exibidos.</p>
+        </div>
         <div className="fd">
           <label>Agente primário</label>
           <div className="seg">
@@ -529,15 +599,16 @@ export default function App() {
           </div>
         </div>
         <div className="fd"><label>Estrutura que será criada</label><pre className="pv">{TREES[wiz.cx]}</pre></div>
-        <button className="btn" onClick={() => { setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx }); setEnabled((prev) => ({ ...prev, [wiz.agent]: true })); setMode("home"); }}>Criar projeto</button>
-        <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 10 }}>Exemplo de fluxo (criação real de arquivos pendente).</p>
+        <button className="btn" onClick={() => void createProject()}>Abrir projeto</button>
+        {loadError && <p style={{ color: "#e08a8a", fontSize: 12, marginTop: 10 }}>{loadError}</p>}
+        <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 10 }}>Leitura de arquivos reais (somente leitura nesta etapa). Criação de estrutura/arquivos pendente.</p>
       </div>
     );
   }
 
   return (
     <div id="app">
-      <div id="top">Groundwork <span>— {wiz.name || "projeto"}</span></div>
+      <div id="top">Groundwork <span>— {projectRoot ? projectName : "nenhum projeto aberto"}</span></div>
       <div id="row">
         <nav id="bar">
           {navItems.map((item) => (
