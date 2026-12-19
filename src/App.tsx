@@ -131,11 +131,11 @@ export default function App() {
   const [sizes, setSizes] = useState<LayoutSizes>(() => {
     try {
       const raw = localStorage.getItem("groundwork.layout.sizes");
-      if (raw) return { tree: 250, agent: 340, info: 270, git: 300, terminal: 200, ...JSON.parse(raw) };
+      if (raw) return { tree: 275, agent: 486, info: 270, git: 300, terminal: 317, ...JSON.parse(raw) };
     } catch (e) {
       // ignore invalid persisted state
     }
-    return { tree: 250, agent: 340, info: 270, git: 300, terminal: 200 };
+    return { tree: 275, agent: 486, info: 270, git: 300, terminal: 317 };
   });
   const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number; axis: "x" | "y" } | null>(null);
 
