@@ -240,6 +240,16 @@ export default function App() {
   }, [treeMenu]);
 
   useEffect(() => {
+    if (editLine === null) return;
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest("#doc")) setEditLine(null);
+    };
+    window.addEventListener("mousedown", onOutside);
+    return () => window.removeEventListener("mousedown", onOutside);
+  }, [editLine]);
+
+  useEffect(() => {
     currentFileRef.current = currentFile;
     linesRef.current = lines;
     savedLinesRef.current = savedLines;
@@ -469,20 +479,24 @@ export default function App() {
   const treeDirs = projectRoot ? realDirs : [];
   const tree = useMemo(() => buildTree(treePaths, treeDirs), [treePaths, treeDirs]);
 
-  async function selectFile(path: string) {
-    setCurrentFile(path);
-    setEditLine(null);
-    setSaveStatus("");
-    if (!projectRoot) return;
-    if (savedLines[path] !== undefined || lines[path] !== undefined) return;
+  async function loadFile(root: string, path: string) {
     try {
-      const content = await readMarkdown(projectRoot, path);
+      const content = await readMarkdown(root, path);
       const loaded = content.split("\n");
       setLines((prev) => ({ ...prev, [path]: loaded }));
       setSavedLines((prev) => ({ ...prev, [path]: loaded }));
     } catch (e) {
       setLoadError(String(e));
     }
+  }
+
+  async function selectFile(path: string) {
+    setCurrentFile(path);
+    setEditLine(null);
+    setSaveStatus("");
+    if (!projectRoot) return;
+    if (savedLines[path] !== undefined || lines[path] !== undefined) return;
+    await loadFile(projectRoot, path);
   }
 
   async function refreshTreeFromDisk(root: string, changedPaths: string[] = []) {
@@ -706,7 +720,12 @@ export default function App() {
           <div
             id="doc"
             onClick={(e) => {
-              if (!projectRoot || !currentFile || fileLines.length === 0) return;
+              if (!projectRoot || !currentFile) return;
+              if (lines[currentFile] === undefined && savedLines[currentFile] === undefined) {
+                void selectFile(currentFile).then(() => setEditLine(0));
+                return;
+              }
+              if (fileLines.length === 0) return;
               const target = e.target as HTMLElement;
               const block = target.closest<HTMLElement>("[data-line]");
               const index = block ? Number(block.dataset.line) : fileLines.length - 1;
@@ -732,7 +751,6 @@ export default function App() {
                       autoFocus
                       onFocus={(e) => { e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; e.target.setSelectionRange(e.target.value.length, e.target.value.length); }}
                       onChange={(e) => { updateLine(currentFile, i, e.target.value); e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; }}
-                      onBlur={() => setEditLine(null)}
                       onKeyDown={(e) => onEditorKeyDown(e, currentFile, i)}
                     />
                   ) : (
@@ -935,7 +953,9 @@ export default function App() {
     setCurrentFile(info.files[0]?.path || "");
     setLines({});
     setSavedLines({});
+    setEditLine(null);
     setSaveStatus("");
+    if (info.files[0]) void loadFile(info.root, info.files[0].path);
     hasConfigRef.current = !!info.config;
     let restored: Mode = "home";
     if (info.config) {
@@ -984,12 +1004,6 @@ export default function App() {
       if (!picked) return;
       const info = await openProject(picked);
       const restored = applyProject(info);
-      if (info.files[0]) {
-        const content = await readMarkdown(info.root, info.files[0].path);
-        const loaded = content.split("\n");
-        setLines({ [info.files[0].path]: loaded });
-        setSavedLines({ [info.files[0].path]: loaded });
-      }
       setMode(restored);
     } catch (e) {
       setLoadError(String(e));
