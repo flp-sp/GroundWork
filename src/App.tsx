@@ -137,7 +137,7 @@ export default function App() {
     }
     return { tree: 250, agent: 340, info: 270, git: 300, terminal: 200 };
   });
-  const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number } | null>(null);
+  const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number; axis: "x" | "y" } | null>(null);
 
   useEffect(() => {
     try {
@@ -151,8 +151,10 @@ export default function App() {
     const onMove = (e: MouseEvent) => {
       const d = dragRef.current;
       if (!d) return;
-      const delta = (d.dir > 0 ? e.clientX - d.start : d.start - e.clientX);
-      const next = Math.max(160, d.startSize + delta);
+      const pos = d.axis === "y" ? e.clientY : e.clientX;
+      const delta = (d.dir > 0 ? pos - d.start : d.start - pos);
+      const min = d.axis === "y" ? 80 : 160;
+      const next = Math.max(min, d.startSize + delta);
       setSizes((prev) => ({ ...prev, [d.key]: next }));
     };
     const onUp = () => { dragRef.current = null; document.body.style.userSelect = ""; };
@@ -161,9 +163,10 @@ export default function App() {
     return () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
   }, []);
 
-  function startResize(key: keyof LayoutSizes, e: React.MouseEvent, dir: number) {
+  function startResize(key: keyof LayoutSizes, e: React.MouseEvent, dir: number, axis: "x" | "y" = "x") {
     e.preventDefault();
-    dragRef.current = { key, start: dir > 0 ? e.clientX : e.clientX, startSize: sizes[key], dir };
+    const start = axis === "y" ? e.clientY : e.clientX;
+    dragRef.current = { key, start, startSize: sizes[key], dir, axis };
     document.body.style.userSelect = "none";
   }
 
@@ -556,7 +559,7 @@ export default function App() {
           {termOpen && (
             <div id="term" style={{ height: sizes.terminal }}>
               <div className="hd">Terminal <span className="r"><button className="mini" onClick={() => setTermOpen(false)}>Ocultar</button></span></div>
-              <div className="resizer resizer-h" onMouseDown={(e) => startResize("terminal", e, -1)} />
+              <div className="resizer resizer-h" onMouseDown={(e) => startResize("terminal", e, -1, "y")} />
               <div className="log" id="l-t">
                 {termLines.map((line, i) => <div key={i} className={line.startsWith("$") ? "u" : "m"}>{line}</div>)}
               </div>

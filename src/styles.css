@@ -56,7 +56,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .log .m { color: var(--mu); }
 .pill { margin: 8px 16px 16px; background: var(--pill); border: 0; border-radius: 24px; padding: 12px 20px; outline: 0; width: calc(100% - 32px); }
 .pill:focus { box-shadow: 0 0 0 2px var(--ac); }
-#term { height: 200px; border-top: 2px solid var(--ln); background: #12120c; display: flex; flex-direction: column; }
+#term { height: 200px; border-top: 2px solid var(--ln); background: #12120c; display: flex; flex-direction: column; position: relative; }
 #term .hd { padding: 4px 14px; font-weight: 400; font-size: 12px; color: var(--mu); }
 #term .log { padding: 6px 14px; }
 #term .pill { border-radius: 6px; background: #1e1e16; padding: 5px 10px; margin: 0 14px 8px; font: 13px monospace; }
