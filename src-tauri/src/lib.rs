@@ -90,6 +90,29 @@ fn open_project(root: &str) -> Result<ProjectInfo, String> {
 }
 
 #[command]
+fn create_project(base: &str, name: &str) -> Result<ProjectInfo, String> {
+    let base_path = canonical_root(base)?;
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("project name cannot be empty".into());
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed == "." || trimmed == ".." {
+        return Err("invalid project name".into());
+    }
+    let target = base_path.join(trimmed);
+    if target.exists() {
+        return Err("a folder with this name already exists".into());
+    }
+    fs::create_dir(&target).map_err(|e| format!("failed to create project folder: {}", e))?;
+
+    Ok(ProjectInfo {
+        root: target.to_string_lossy().into_owned(),
+        name: trimmed.to_string(),
+        files: Vec::new(),
+    })
+}
+
+#[command]
 fn read_markdown(root: &str, rel: &str) -> Result<String, String> {
     let root_path = canonical_root(root)?;
     let path = safe_file_path(&root_path, rel)?;
@@ -104,7 +127,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, read_markdown])
+        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

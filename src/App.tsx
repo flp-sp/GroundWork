@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { openProject, pickProjectRoot, readMarkdown, type MarkdownFile } from "./lib/tauri";
+import { createProject, openProject, pickProjectRoot, readMarkdown, type MarkdownFile } from "./lib/tauri";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
@@ -144,7 +144,7 @@ export default function App() {
   const [projectName, setProjectName] = useState("");
   const [realFiles, setRealFiles] = useState<MarkdownFile[]>([]);
   const [loadError, setLoadError] = useState("");
-  const [wizRoot, setWizRoot] = useState("");
+  const [wizBase, setWizBase] = useState("");
 
   useEffect(() => {
     try {
@@ -351,7 +351,6 @@ export default function App() {
         <aside className="pn" id="tree" style={{ width: sizes.tree }}>
           <div className="hd" style={{ padding: "4px 14px", border: 0, color: "var(--mu)", fontSize: 12 }}>
             Markdown
-            <span className="r"><button className="mini" onClick={() => setMode("wiz")}>Novo projeto</button></span>
           </div>
           {!projectRoot && <div style={{ color: "var(--mu)", fontSize: 12, padding: "8px 14px" }}>Nenhum projeto aberto</div>}
           {loadError && <div style={{ color: "#e08a8a", fontSize: 12, padding: "4px 14px" }}>{loadError}</div>}
@@ -526,36 +525,53 @@ export default function App() {
     );
   }
 
-  async function chooseRoot() {
+  async function chooseBase() {
     try {
       const picked = await pickProjectRoot();
       if (!picked) return;
-      setWizRoot(picked);
+      setWizBase(picked);
       setLoadError("");
     } catch (e) {
       setLoadError(String(e));
     }
   }
 
-  async function createProject() {
+  function applyProject(info: { root: string; name: string; files: MarkdownFile[] }) {
+    setProjectRoot(info.root);
+    setProjectName(info.name);
+    setRealFiles(info.files);
+    setCurrentFile(info.files[0]?.path || "");
+    setLines({});
+  }
+
+  async function submitNewProject() {
     setLoadError("");
-    if (!wizRoot) {
-      setLoadError("Selecione a raiz do projeto.");
+    if (!wizBase) {
+      setLoadError("Selecione a localização do projeto.");
       return;
     }
     try {
-      const info = await openProject(wizRoot);
-      setProjectRoot(info.root);
-      setProjectName(info.name);
-      setRealFiles(info.files);
-      setCurrentFile(info.files[0]?.path || "");
-      setLines({});
+      const info = await createProject(wizBase, wiz.name);
+      applyProject(info);
+      setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx });
+      setEnabled((prev) => ({ ...prev, [wiz.agent]: true }));
+      setMode("home");
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }
+
+  async function openExistingProject() {
+    setLoadError("");
+    try {
+      const picked = await pickProjectRoot();
+      if (!picked) return;
+      const info = await openProject(picked);
+      applyProject(info);
       if (info.files[0]) {
         const content = await readMarkdown(info.root, info.files[0].path);
         setLines({ [info.files[0].path]: content.split("\n") });
       }
-      setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx });
-      setEnabled((prev) => ({ ...prev, [wiz.agent]: true }));
       setMode("home");
     } catch (e) {
       setLoadError(String(e));
@@ -569,12 +585,12 @@ export default function App() {
         <p className="s">Configurações deste projeto. As do aplicativo ficam em Configurações.</p>
         <div className="fd"><label>Nome</label><input value={wiz.name} aria-label="Nome" onChange={(e) => setWiz((w) => ({ ...w, name: e.target.value }))} /></div>
         <div className="fd">
-          <label>Raiz do projeto</label>
+          <label>Localização</label>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <input value={wizRoot} readOnly aria-label="Raiz do projeto" style={{ minWidth: 360, flex: 1 }} />
-            <button className="mini" onClick={() => void chooseRoot()}>Selecionar pasta</button>
+            <input value={wizBase} readOnly aria-label="Localização" style={{ minWidth: 360, flex: 1 }} />
+            <button className="mini" onClick={() => void chooseBase()}>Selecionar localização</button>
           </div>
-          <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 4 }}>Somente arquivos .md dentro desta pasta serão exibidos.</p>
+          <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 4 }}>Uma pasta com o nome do projeto será criada nesta localização.</p>
         </div>
         <div className="fd">
           <label>Agente primário</label>
@@ -599,16 +615,22 @@ export default function App() {
           </div>
         </div>
         <div className="fd"><label>Estrutura que será criada</label><pre className="pv">{TREES[wiz.cx]}</pre></div>
-        <button className="btn" onClick={() => void createProject()}>Abrir projeto</button>
+        <button className="btn" onClick={() => void submitNewProject()}>Criar projeto</button>
         {loadError && <p style={{ color: "#e08a8a", fontSize: 12, marginTop: 10 }}>{loadError}</p>}
-        <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 10 }}>Leitura de arquivos reais (somente leitura nesta etapa). Criação de estrutura/arquivos pendente.</p>
+        <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 10 }}>A pasta do projeto é criada vazia. Criação de arquivos da estrutura pendente.</p>
       </div>
     );
   }
 
   return (
     <div id="app">
-      <div id="top">Groundwork <span>— {projectRoot ? projectName : "nenhum projeto aberto"}</span></div>
+      <div id="top">
+        Groundwork <span>— {projectRoot ? projectName : "nenhum projeto aberto"}</span>
+        <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+          <button className="mini" onClick={() => setMode("wiz")}>Novo projeto</button>
+          <button className="mini" onClick={() => void openExistingProject()}>Abrir projeto</button>
+        </span>
+      </div>
       <div id="row">
         <nav id="bar">
           {navItems.map((item) => (

@@ -13,6 +13,10 @@ export async function openProject(root: string): Promise<ProjectInfo> {
   return invoke<ProjectInfo>("open_project", { root });
 }
 
+export async function createProject(base: string, name: string): Promise<ProjectInfo> {
+  return invoke<ProjectInfo>("create_project", { base, name });
+}
+
 export async function readMarkdown(root: string, rel: string): Promise<string> {
   return invoke<string>("read_markdown", { root, rel });
 }
