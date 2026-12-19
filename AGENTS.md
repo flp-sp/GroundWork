@@ -20,8 +20,8 @@ Um "VS Code voltado para SDD" (Spec-Driven Development). É um editor e inspetor
 
 ## 2. Plataforma
 
-- **Aplicativo desktop com Electron.** O motivo é facilitar a renderização do markdown.
-- Ponto de atenção registrado: **verificar a compatibilidade com o terminal** (terminal embutido e CLIs dos agentes dentro do Electron).
+- **Aplicativo desktop com Tauri v2 (Rust no backend + WebView).** (Decisão confirmada em 19/12/2026; substituiu a decisão anterior de Electron.)
+- Ponto de atenção registrado: **verificar a compatibilidade com o terminal** (terminal embutido e CLIs dos agentes dentro do Tauri/WebView).
 - Tema escuro nos protótipos atuais. Não há decisão sobre tema claro.
 
 ## 3. Estrutura de telas (modos)
@@ -102,11 +102,11 @@ Requisito de design: o usuário deve poder **subir de perfil** (Simples, Médio,
 
 ## 8. Protótipo
 
-Arquivo: `groundwork-prototype.html` (HTML único, clicável, sem dependências externas).
+Arquivo: `docs/prototipo.html` (HTML único, clicável, sem dependências externas).
 
 - O dono do projeto quer o protótipo em **HTML para que o agente consiga "ver" a tela**. Abra e inspecione o arquivo em vez de depender de descrição.
 - Contém: Home, telas de agente (com divisão em duas sessões), Git, Configurações (Aplicativo e Projeto), Novo projeto e terminal ocultável (atalho `Ctrl+'`).
-- Os três wireframes originais (`1.png`, `2.png`, `3.png`) são a referência visual de partida: paleta escura de tom quente com bordas em cinza-azulado, campos de entrada em formato de pílula e barra lateral de ícones à esquerda.
+- Os três wireframes originais (`1.png`, `2.png`, `3.png`) estão em `docs/GroundWork.zip` (referência visual de partida): paleta escura de tom quente com bordas em cinza-azulado, campos de entrada em formato de pílula e barra lateral de ícones à esquerda.
 - **Limitações conhecidas do protótipo:** dados de exemplo, ícones de substituição (não são os logos reais), sem progresso de tasks, sem validação de estrutura, sem criação de arquivos pela árvore. Não foi testado em navegador ao ser entregue.
 
 ## 9. Suposições feitas no protótipo (não confirmadas)
@@ -135,6 +135,9 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 
 | Arquivo | Conteúdo |
 |---|---|
-| `spec-knowledge.md` | Pesquisa sobre estruturas de SDD, comparativo e perfis Simples, Médio e Complexo |
-| `groundwork-prototype.html` | Protótipo clicável das telas |
-| `GroundWork.zip` (`1.png`, `2.png`, `3.png`) | Wireframes originais do dono do projeto |
+| `docs/spec-knowledge.md` | Pesquisa sobre estruturas de SDD, comparativo e perfis Simples, Médio e Complexo |
+| `docs/prototipo.html` | Protótipo clicável das telas |
+| `docs/GroundWork.zip` (`1.png`, `2.png`, `3.png`) | Wireframes originais do dono do projeto |
+| `docs/constitution.md` | Princípios e limites do projeto (SDD, perfil Médio) |
+| `docs/steering/` | Contexto persistente do produto (product, tech, structure) |
+| `docs/specs/` | Specs por feature/capacidade (MVP: `001-mvp`) |
