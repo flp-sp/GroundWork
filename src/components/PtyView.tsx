@@ -12,9 +12,6 @@ type Props = {
 
 export default function PtyView({ sessionId, error }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const sessionRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -52,20 +49,23 @@ export default function PtyView({ sessionId, error }: Props) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    termRef.current = term;
-    fitRef.current = fit;
 
     const dataSub = term.onData((data) => {
-      const id = sessionRef.current;
-      if (id) void ptyWrite(id, data).catch(() => undefined);
+      if (sessionId) void ptyWrite(sessionId, data).catch(() => undefined);
     });
+    const unsubscribe = subscribePty((id, data) => {
+      if (id === sessionId) term.write(data);
+    });
+
+    const initial = ptyHistory(sessionId);
+    if (initial) term.write(initial);
+    if (error) term.write(`\r\n\x1b[31m${error}\x1b[0m\r\n`);
 
     const resize = () => {
       if (!host.isConnected || host.clientWidth === 0 || host.clientHeight === 0) return;
       try {
         fit.fit();
-        const id = sessionRef.current;
-        if (id) void ptyResize(id, term.cols, term.rows).catch(() => undefined);
+        if (sessionId) void ptyResize(sessionId, term.cols, term.rows).catch(() => undefined);
       } catch {
         // Ignore transient sizes while the panel is being resized.
       }
@@ -76,39 +76,10 @@ export default function PtyView({ sessionId, error }: Props) {
 
     return () => {
       observer.disconnect();
+      unsubscribe();
       dataSub.dispose();
       term.dispose();
-      termRef.current = null;
-      fitRef.current = null;
     };
-  }, []);
-
-  useEffect(
-    () => subscribePty((id, data) => {
-      if (id === sessionRef.current) termRef.current?.write(data);
-    }),
-    [],
-  );
-
-  useEffect(() => {
-    sessionRef.current = sessionId;
-    const term = termRef.current;
-    const fit = fitRef.current;
-    if (!term || !fit) return;
-
-    const initial = ptyHistory(sessionId);
-    term.reset();
-    if (initial) term.write(initial);
-    if (error) term.write(`\r\n\x1b[31m${error}\x1b[0m\r\n`);
-
-    if (hostRef.current && hostRef.current.clientWidth > 0 && hostRef.current.clientHeight > 0) {
-      try {
-        fit.fit();
-        if (sessionId) void ptyResize(sessionId, term.cols, term.rows).catch(() => undefined);
-      } catch {
-        // Ignore transient sizes while the panel is being resized.
-      }
-    }
   }, [sessionId, error]);
 
   return <div className="pty-host" ref={hostRef} />;

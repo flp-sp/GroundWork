@@ -145,6 +145,8 @@ export default function App() {
   });
   const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number; axis: "x" | "y" } | null>(null);
   const hasConfigRef = useRef(false);
+  const sessionsRef = useRef<Record<string, string>>({});
+  const pendingSessionsRef = useRef<Set<string>>(new Set());
 
   const [projectRoot, setProjectRoot] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("");
@@ -212,11 +214,13 @@ export default function App() {
     void (async () => {
       await startPtyStream();
       for (const item of wanted) {
-        if (sessions[item.key]) continue;
+        if (sessionsRef.current[item.key] || pendingSessionsRef.current.has(item.key)) continue;
+        pendingSessionsRef.current.add(item.key);
         try {
           const command = item.provider ? await agentCli(item.provider) : undefined;
           const id = await ptySpawn({ root: projectRoot, command, cols: 120, rows: 24, label: item.label });
-          setSessions((prev) => ({ ...prev, [item.key]: id }));
+          sessionsRef.current = { ...sessionsRef.current, [item.key]: id };
+          setSessions(sessionsRef.current);
           setSessionErrors((prev) => {
             if (!prev[item.key]) return prev;
             const next = { ...prev };
@@ -225,17 +229,25 @@ export default function App() {
           });
         } catch (e) {
           setSessionErrors((prev) => ({ ...prev, [item.key]: String(e) }));
+        } finally {
+          pendingSessionsRef.current.delete(item.key);
         }
       }
       const wantedKeys = wanted.map((w) => w.key);
-      for (const [key, id] of Object.entries(sessions)) {
+      let cleaned = false;
+      for (const [key, id] of Object.entries(sessionsRef.current)) {
         if (!wantedKeys.includes(key)) {
           void ptyKill(id).catch(() => undefined);
           clearPtyHistory(id);
+          const next = { ...sessionsRef.current };
+          delete next[key];
+          sessionsRef.current = next;
+          cleaned = true;
         }
       }
+      if (cleaned) setSessions(sessionsRef.current);
     })();
-  }, [projectRoot, termOpen, mode, split, pane2, project.agent, sessions]);
+  }, [projectRoot, termOpen, mode, split, pane2, project.agent]);
 
   useEffect(() => {
     if (mode !== "git" || !projectRoot) return;
@@ -354,7 +366,7 @@ export default function App() {
           {AGENTS[agent].badge ? <b>{AGENTS[agent].badge}</b> : AGENTS[agent].icon} {AGENTS[agent].name}
           {extra}
         </div>
-        <PtyView sessionId={sessions[key]} error={sessionErrors[key]} />
+        <PtyView key={sessions[key] || "none"} sessionId={sessions[key]} error={sessionErrors[key]} />
       </section>
     );
   }
@@ -448,7 +460,7 @@ export default function App() {
         <div className="resizer" onMouseDown={(e) => startResize("agent", e, -1)} />
         <section className="pn" id="agp" style={{ width: sizes.agent }}>
           <div className="hd">{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></div>
-          <PtyView sessionId={sessions.home} error={sessionErrors.home} />
+          <PtyView key={sessions.home || "none"} sessionId={sessions.home} error={sessionErrors.home} />
         </section>
       </>
     );
@@ -758,7 +770,7 @@ export default function App() {
             <div id="term" style={{ height: sizes.terminal }}>
               <div className="hd">Terminal <span className="r"><button className="mini" onClick={() => setTermOpen(false)}>Ocultar</button></span></div>
               <div className="resizer resizer-h" onMouseDown={(e) => startResize("terminal", e, -1, "y")} />
-              <PtyView sessionId={sessions.term} error={sessionErrors.term} />
+              <PtyView key={sessions.term || "none"} sessionId={sessions.term} error={sessionErrors.term} />
             </div>
           )}
         </div>
