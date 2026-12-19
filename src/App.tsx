@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
 type Tab = "app" | "proj";
+type LayoutSizes = { tree: number; agent: number; info: number; git: number; terminal: number };
 type Cx = "Simples" | "Médio" | "Complexo";
 
 const AGENTS: Record<AgentKey, { name: string; icon: string; badge?: string }> = {
@@ -126,6 +127,45 @@ export default function App() {
   });
   const [commitMsg, setCommitMsg] = useState("");
   const [commitStatus, setCommitStatus] = useState("");
+
+  const [sizes, setSizes] = useState<LayoutSizes>(() => {
+    try {
+      const raw = localStorage.getItem("groundwork.layout.sizes");
+      if (raw) return { tree: 250, agent: 340, info: 270, git: 300, terminal: 200, ...JSON.parse(raw) };
+    } catch (e) {
+      // ignore invalid persisted state
+    }
+    return { tree: 250, agent: 340, info: 270, git: 300, terminal: 200 };
+  });
+  const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("groundwork.layout.sizes", JSON.stringify(sizes));
+    } catch (e) {
+      // ignore quota / storage errors
+    }
+  }, [sizes]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const delta = (d.dir > 0 ? e.clientX - d.start : d.start - e.clientX);
+      const next = Math.max(160, d.startSize + delta);
+      setSizes((prev) => ({ ...prev, [d.key]: next }));
+    };
+    const onUp = () => { dragRef.current = null; document.body.style.userSelect = ""; };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
+  }, []);
+
+  function startResize(key: keyof LayoutSizes, e: React.MouseEvent, dir: number) {
+    e.preventDefault();
+    dragRef.current = { key, start: dir > 0 ? e.clientX : e.clientX, startSize: sizes[key], dir };
+    document.body.style.userSelect = "none";
+  }
 
   const enabledAgents = useMemo(() => AGENT_ORDER.filter((a) => enabled[a]), [enabled]);
 
@@ -256,7 +296,7 @@ export default function App() {
 
   function infoPanel(agent: AgentKey) {
     return (
-      <aside className="pn" id="inf">
+      <aside className="pn" id="inf" style={{ width: sizes.info }}>
         <h4>Tokens</h4>
         <div className="meter"><i style={{ width: "38%" }} /></div>
         <div className="kv"><span>Contexto</span><span>76k / 200k</span></div>
@@ -283,7 +323,7 @@ export default function App() {
     const fileLines = lines[currentFile] || [];
     return (
       <>
-        <aside className="pn" id="tree">
+        <aside className="pn" id="tree" style={{ width: sizes.tree }}>
           <div className="hd" style={{ padding: "4px 14px", border: 0, color: "var(--mu)", fontSize: 12 }}>
             Markdown
             <span className="r"><button className="mini" onClick={() => setMode("wiz")}>Novo projeto</button></span>
@@ -305,6 +345,7 @@ export default function App() {
             );
           })}
         </aside>
+        <div className="resizer" onMouseDown={(e) => startResize("tree", e, 1)} />
         <section className="pn" id="ed" style={{ flex: 1 }}>
           <div className="hd">{currentFile.replace(/\//g, " / ")}</div>
           <div id="doc">
@@ -336,7 +377,8 @@ export default function App() {
             })}
           </div>
         </section>
-        <section className="pn" id="agp">
+        <div className="resizer" onMouseDown={(e) => startResize("agent", e, -1)} />
+        <section className="pn" id="agp" style={{ width: sizes.agent }}>
           <div className="hd">{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></div>
           <div className="log">
             {(agentLogs["home"] || ["sessão iniciada · modelo demonstrativo"]).map((line, i) => (
@@ -377,7 +419,7 @@ export default function App() {
   function renderGit() {
     return (
       <>
-        <aside className="pn" style={{ width: 300, flex: "none" }}>
+        <aside className="pn" style={{ width: sizes.git, flex: "none" }}>
           <div className="hd">Controle de versão <span className="r" style={{ color: "var(--mu)", fontWeight: 400 }}>main</span></div>
           <input className="pill" style={{ borderRadius: 6, margin: "10px 14px 6px", width: "calc(100% - 28px)" }} placeholder="Mensagem do commit" aria-label="Mensagem do commit" value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
           <button className="btn" style={{ margin: "4px 14px 12px" }} onClick={() => setCommitStatus(commitMsg.trim() ? "Commit registrado (exemplo, sem integração Git real)" : "Digite uma mensagem.")}>Fazer commit</button>
@@ -512,8 +554,9 @@ export default function App() {
             {(mode === "claude" || mode === "codex" || mode === "opencode") && renderAgentView(mode)}
           </div>
           {termOpen && (
-            <div id="term">
+            <div id="term" style={{ height: sizes.terminal }}>
               <div className="hd">Terminal <span className="r"><button className="mini" onClick={() => setTermOpen(false)}>Ocultar</button></span></div>
+              <div className="resizer resizer-h" onMouseDown={(e) => startResize("terminal", e, -1)} />
               <div className="log" id="l-t">
                 {termLines.map((line, i) => <div key={i} className={line.startsWith("$") ? "u" : "m"}>{line}</div>)}
               </div>

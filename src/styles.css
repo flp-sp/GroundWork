@@ -93,3 +93,23 @@ pre.pv { background: #12120c; border: 1px solid var(--ln2); border-radius: 6px; 
 .gi b { color: var(--wr); width: 14px; }
 .gi b.a { color: var(--ok); }
 :focus-visible { outline: 2px solid var(--ac); outline-offset: 1px; }
+
+.resizer {
+  width: 6px;
+  flex: none;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 2;
+}
+.resizer:hover, .resizer:active { background: var(--ac); opacity: 0.35; }
+.resizer-h {
+  width: auto;
+  height: 6px;
+  cursor: row-resize;
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  z-index: 3;
+}
