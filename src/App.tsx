@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createProject, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
+import { agentCli, onPtyOutput, ptyKill, ptySpawn, ptyWrite } from "./lib/pty";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
@@ -116,9 +117,7 @@ export default function App() {
   );
   const [editLine, setEditLine] = useState<number | null>(null);
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ specs: true, "specs/001-login": true, steering: true });
-  const [agentLogs, setAgentLogs] = useState<Record<string, string[]>>({});
   const [agentInputs, setAgentInputs] = useState<Record<string, string>>({});
-  const [termLines, setTermLines] = useState<string[]>(["~/loja-online"]);
   const [termInput, setTermInput] = useState("");
   const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
     agent: "claude",
@@ -131,6 +130,8 @@ export default function App() {
   const [repoStatus, setRepoStatus] = useState<GitStatus | null>(null);
   const [diffText, setDiffText] = useState("");
   const [diffPath, setDiffPath] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<Record<string, string>>({});
+  const [ptyOutputs, setPtyOutputs] = useState<Record<string, string>>({});
 
   const [sizes, setSizes] = useState<LayoutSizes>(() => {
     try {
@@ -194,6 +195,49 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void onPtyOutput((payload) => {
+      if (cancelled) return;
+      setPtyOutputs((prev) => ({ ...prev, [payload.sessionId]: (prev[payload.sessionId] || "") + payload.data }));
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => { cancelled = true; unlisten?.(); };
+  }, []);
+
+  useEffect(() => {
+    if (!projectRoot) return;
+    const wanted: { key: string; label: string; provider?: AgentKey }[] = [];
+    if (termOpen) wanted.push({ key: "term", label: "terminal" });
+    if (mode === "home") wanted.push({ key: "home", label: "agent", provider: project.agent });
+    else if (mode === "claude" || mode === "codex" || mode === "opencode") {
+      wanted.push({ key: "a", label: "agent", provider: mode });
+      if (split) wanted.push({ key: "b", label: "agent", provider: pane2 });
+    }
+
+    void (async () => {
+      for (const item of wanted) {
+        if (sessions[item.key]) continue;
+        try {
+          const command = item.provider ? await agentCli(item.provider) : undefined;
+          const id = await ptySpawn({ root: projectRoot, command, cols: 120, rows: 24, label: item.label });
+          setSessions((prev) => ({ ...prev, [item.key]: id }));
+        } catch (e) {
+          setPtyOutputs((prev) => ({ ...prev, [item.key]: String(e) + "\n" }));
+        }
+      }
+      const wantedKeys = wanted.map((w) => w.key);
+      for (const [key, id] of Object.entries(sessions)) {
+        if (!wantedKeys.includes(key)) {
+          void ptyKill(id).catch(() => undefined);
+        }
+      }
+    })();
+  }, [projectRoot, termOpen, mode, split, pane2, project.agent, sessions]);
+
+  useEffect(() => {
     if (mode !== "git" || !projectRoot) return;
     void (async () => {
       try {
@@ -216,17 +260,29 @@ export default function App() {
     }
   }, [enabled, project.agent]);
 
-  function sendAgent(logKey: string) {
-    const value = (agentInputs[logKey] || "").trim();
-    if (!value) return;
-    setAgentLogs((prev) => ({ ...prev, [logKey]: [...(prev[logKey] || []), `› ${value}`, "(resposta de exemplo)"] }));
-    setAgentInputs((prev) => ({ ...prev, [logKey]: "" }));
+  async function sendAgent(key: string, value: string) {
+    const text = value.trim();
+    if (!text) return;
+    const id = sessions[key];
+    if (!id) return;
+    setAgentInputs((prev) => ({ ...prev, [key]: "" }));
+    try {
+      await ptyWrite(id, text + "\r");
+    } catch (e) {
+      setPtyOutputs((prev) => ({ ...prev, [key]: (prev[key] || "") + String(e) + "\n" }));
+    }
   }
-  function sendTerm() {
-    const value = termInput.trim();
-    if (!value) return;
-    setTermLines((prev) => [...prev, `$ ${value}`, "(terminal de exemplo — integração PTY pendente)"]);
+  async function sendTerm() {
+    const text = termInput.trim();
+    if (!text) return;
+    const id = sessions.term;
+    if (!id) return;
     setTermInput("");
+    try {
+      await ptyWrite(id, text + "\r");
+    } catch (e) {
+      setPtyOutputs((prev) => ({ ...prev, term: (prev.term || "") + String(e) + "\n" }));
+    }
   }
 
   function updateLine(file: string, index: number, value: string) {
@@ -313,24 +369,20 @@ export default function App() {
     });
   }
 
-  function agentPane(logKey: string, agent: AgentKey, extra?: React.ReactNode) {
-    const log = agentLogs[logKey] || ["sessão iniciada · modelo demonstrativo"];
+  function agentPane(key: string, agent: AgentKey, extra?: React.ReactNode) {
+    const output = ptyOutputs[sessions[key] || ""] || "";
     return (
       <section className="pn" style={{ flex: 1 }}>
         <div className="hd">
           {AGENTS[agent].badge ? <b>{AGENTS[agent].badge}</b> : AGENTS[agent].icon} {AGENTS[agent].name}
           {extra}
         </div>
-        <div className="log">
-          {log.map((line, i) => (
-            <div key={i} className={line.startsWith("›") ? "u" : "m"}>{line}</div>
-          ))}
-        </div>
+        <div className="log" style={{ whiteSpace: "pre-wrap" }}>{output || <span style={{ color: "var(--mu)" }}>Sessão iniciada.</span>}</div>
         <input
           className="pill"
-          value={agentInputs[logKey] || ""}
-          onChange={(e) => setAgentInputs((p) => ({ ...p, [logKey]: e.target.value }))}
-          onKeyDown={(e) => { if (e.key === "Enter") sendAgent(logKey); }}
+          value={agentInputs[key] || ""}
+          onChange={(e) => setAgentInputs((p) => ({ ...p, [key]: e.target.value }))}
+          onKeyDown={(e) => { if (e.key === "Enter") void sendAgent(key, e.currentTarget.value); }}
           placeholder="Pergunte ou dê uma instrução…"
           aria-label="Mensagem ao agente"
         />
@@ -427,12 +479,10 @@ export default function App() {
         <div className="resizer" onMouseDown={(e) => startResize("agent", e, -1)} />
         <section className="pn" id="agp" style={{ width: sizes.agent }}>
           <div className="hd">{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></div>
-          <div className="log">
-            {(agentLogs["home"] || ["sessão iniciada · modelo demonstrativo"]).map((line, i) => (
-              <div key={i} className={line.startsWith("›") ? "u" : "m"}>{line}</div>
-            ))}
+          <div className="log" style={{ whiteSpace: "pre-wrap" }}>
+            {ptyOutputs[sessions.home || ""] || <span style={{ color: "var(--mu)" }}>Sessão iniciada.</span>}
           </div>
-          <input className="pill" value={agentInputs["home"] || ""} onChange={(e) => setAgentInputs((p) => ({ ...p, home: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") sendAgent("home"); }} placeholder="Pergunte ou dê uma instrução…" aria-label="Mensagem ao agente" />
+          <input className="pill" value={agentInputs.home || ""} onChange={(e) => setAgentInputs((p) => ({ ...p, home: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") void sendAgent("home", e.currentTarget.value); }} placeholder="Pergunte ou dê uma instrução…" aria-label="Mensagem ao agente" />
         </section>
       </>
     );
@@ -725,10 +775,10 @@ export default function App() {
             <div id="term" style={{ height: sizes.terminal }}>
               <div className="hd">Terminal <span className="r"><button className="mini" onClick={() => setTermOpen(false)}>Ocultar</button></span></div>
               <div className="resizer resizer-h" onMouseDown={(e) => startResize("terminal", e, -1, "y")} />
-              <div className="log" id="l-t">
-                {termLines.map((line, i) => <div key={i} className={line.startsWith("$") ? "u" : "m"}>{line}</div>)}
+              <div className="log" id="l-t" style={{ whiteSpace: "pre-wrap" }}>
+                {ptyOutputs[sessions.term || ""] || <span style={{ color: "var(--mu)" }}>Terminal pronto.</span>}
               </div>
-              <input className="pill" value={termInput} onChange={(e) => setTermInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendTerm(); }} placeholder="$" aria-label="Terminal" />
+              <input className="pill" value={termInput} onChange={(e) => setTermInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void sendTerm(); }} placeholder="$" aria-label="Terminal" />
             </div>
           )}
         </div>

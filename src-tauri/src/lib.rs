@@ -1,8 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
-use tauri::command;
+use tauri::{command, Emitter, State};
 
 mod templates;
 
@@ -265,12 +270,155 @@ fn save_project_config(root: &str, config: ProjectConfig) -> Result<(), String> 
     write_config(&root_path, &config)
 }
 
+struct PtySession {
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    _child: Mutex<Box<dyn Child + Send + Sync>>,
+}
+
+pub struct PtyManager {
+    sessions: Mutex<HashMap<String, Arc<PtySession>>>,
+}
+
+#[derive(Clone, Serialize)]
+struct PtyOutput {
+    #[serde(rename = "sessionId")]
+    session_id: String,
+    data: String,
+}
+
+fn default_shell() -> String {
+    #[cfg(windows)]
+    {
+        std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+    }
+}
+
+fn agent_command(provider: &str) -> Option<&'static str> {
+    match provider {
+        "claude" => Some("claude"),
+        "codex" => Some("codex"),
+        "opencode" => Some("opencode"),
+        _ => None,
+    }
+}
+
+#[command]
+#[allow(clippy::too_many_arguments)]
+fn pty_spawn(
+    app: tauri::AppHandle,
+    manager: State<'_, PtyManager>,
+    root: Option<String>,
+    command: Option<String>,
+    cols: u16,
+    rows: u16,
+    label: String,
+) -> Result<String, String> {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .map_err(|e| format!("failed to create pty: {}", e))?;
+
+    let program = command.clone().unwrap_or_else(default_shell);
+    let mut builder = CommandBuilder::new(&program);
+    if let Some(dir) = root.as_deref() {
+        if !dir.is_empty() {
+            builder.cwd(dir);
+        }
+    }
+    let child = pair
+        .slave
+        .spawn_command(builder)
+        .map_err(|e| format!("command not found or failed to start: `{}` ({})", program, e))?;
+    drop(pair.slave);
+
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("failed to clone pty reader: {}", e))?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|e| format!("failed to open pty writer: {}", e))?;
+
+    let id = format!("{}-{}", label, uuid_like());
+    let session = Arc::new(PtySession {
+        master: Mutex::new(pair.master),
+        writer: Mutex::new(writer),
+        _child: Mutex::new(child),
+    });
+    manager.sessions.lock().map_err(|_| "lock failed".to_string())?.insert(id.clone(), session);
+
+    let event_id = id.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let data = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let _ = app.emit("pty-output", PtyOutput { session_id: event_id.clone(), data });
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(id)
+}
+
+fn uuid_like() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{:x}", nanos)
+}
+
+#[command]
+fn pty_write(manager: State<'_, PtyManager>, id: String, data: String) -> Result<(), String> {
+    let sessions = manager.sessions.lock().map_err(|_| "lock failed".to_string())?;
+    let session = sessions.get(&id).ok_or("session not found")?;
+    let mut writer = session.writer.lock().map_err(|_| "lock failed".to_string())?;
+    writer.write_all(data.as_bytes()).map_err(|e| format!("failed to write to pty: {}", e))?;
+    writer.flush().map_err(|e| format!("failed to flush pty: {}", e))
+}
+
+#[command]
+fn pty_resize(manager: State<'_, PtyManager>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    let sessions = manager.sessions.lock().map_err(|_| "lock failed".to_string())?;
+    let session = sessions.get(&id).ok_or("session not found")?;
+    let master = session.master.lock().map_err(|_| "lock failed".to_string())?;
+    master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|e| format!("failed to resize pty: {}", e))
+}
+
+#[command]
+fn pty_kill(manager: State<'_, PtyManager>, id: String) -> Result<(), String> {
+    let sessions = manager.sessions.lock().map_err(|_| "lock failed".to_string())?;
+    if let Some(session) = sessions.get(&id) {
+        if let Ok(mut child) = session._child.lock() {
+            let _ = child.kill();
+        }
+    }
+    Ok(())
+}
+
+#[command]
+fn agent_cli(provider: &str) -> Result<String, String> {
+    agent_command(provider)
+        .map(|c| c.to_string())
+        .ok_or_else(|| format!("unknown provider: {}", provider))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(PtyManager { sessions: Mutex::new(HashMap::new()) })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, read_project_config, save_project_config, git_status, git_diff, git_commit])
+        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
