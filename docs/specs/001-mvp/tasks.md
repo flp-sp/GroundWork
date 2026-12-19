@@ -21,6 +21,8 @@
 ## D. Home
 - [ ] Implementar árvore de arquivos Markdown (leitura do projeto aberto).
 - [x] Criar pastas e arquivos Markdown pela árvore (menu de botão direito, nome inline).
+- [x] Atualizar a árvore automaticamente quando o sistema de arquivos muda fora do app.
+- [x] Preservar edições não salvas ao trocar de arquivo e abrir arquivo vazio para edição em qualquer clique no editor.
 - [ ] Implementar editor Markdown com live preview (abordagem/lib a definir).
 - [x] Salvar manualmente o arquivo aberto com `Ctrl+S` e indicar alterações pendentes.
 - [ ] Implementar painel do agente principal (UI).
@@ -28,6 +30,7 @@
 
 ## E. Telas de agente
 - [ ] Implementar view de agente (Claude/OpenAI/OpenCode) reutilizando componente.
+- [x] Recriar a sessão do agente ao trocar de projeto ou de agente principal.
 - [ ] Implementar painel de info (Tokens/Info/MCPs) com estado vazio/mock identificado.
 - [ ] Implementar split de 2 sessões (agentes possivelmente diferentes); ocultar info no split.
 

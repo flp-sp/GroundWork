@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export type MarkdownFile = { path: string; name: string };
@@ -12,6 +13,8 @@ export type ProjectConfig = {
   active_mode: string;
 };
 export type ProjectInfo = { root: string; name: string; files: MarkdownFile[]; dirs: string[]; config: ProjectConfig | null };
+export type ProjectTree = { files: MarkdownFile[]; dirs: string[] };
+export type ProjectTreeChange = { root: string; paths: string[] };
 
 export async function pickProjectRoot(): Promise<string | null> {
   const result = await open({ directory: true, multiple: false, title: "Selecionar raiz do projeto" });
@@ -20,6 +23,18 @@ export async function pickProjectRoot(): Promise<string | null> {
 
 export async function openProject(root: string): Promise<ProjectInfo> {
   return invoke<ProjectInfo>("open_project", { root });
+}
+
+export async function projectTree(root: string): Promise<ProjectTree> {
+  return invoke<ProjectTree>("project_tree", { root });
+}
+
+export async function watchProject(root: string): Promise<void> {
+  await invoke("watch_project", { root });
+}
+
+export async function onProjectTreeChanged(handler: (change: ProjectTreeChange) => void): Promise<() => void> {
+  return listen<ProjectTreeChange>("project-tree-changed", (event) => handler(event.payload));
 }
 
 export async function createProject(

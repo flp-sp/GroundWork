@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
+use notify::{recommended_watcher, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
-use tauri::{command, Emitter, State};
+use tauri::{command, AppHandle, Emitter, State};
 
 mod templates;
 
@@ -41,6 +42,12 @@ pub struct ProjectInfo {
     pub files: Vec<MarkdownFile>,
     pub dirs: Vec<String>,
     pub config: Option<ProjectConfig>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectTree {
+    pub files: Vec<MarkdownFile>,
+    pub dirs: Vec<String>,
 }
 
 fn canonical_root(root: &str) -> Result<PathBuf, String> {
@@ -123,17 +130,90 @@ fn project_info(root_path: PathBuf) -> Result<ProjectInfo, String> {
         .to_string_lossy()
         .into_owned();
 
-    let mut files = Vec::new();
-    let mut dirs = Vec::new();
-    walk_markdown(&root_path, &root_path, &mut files, &mut dirs)?;
+    let tree = project_tree_at(&root_path)?;
 
     Ok(ProjectInfo {
         root: root_path.to_string_lossy().into_owned(),
         name,
-        files,
-        dirs,
+        files: tree.files,
+        dirs: tree.dirs,
         config: read_config(&root_path),
     })
+}
+
+fn project_tree_at(root_path: &Path) -> Result<ProjectTree, String> {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    walk_markdown(root_path, root_path, &mut files, &mut dirs)?;
+    Ok(ProjectTree { files, dirs })
+}
+
+#[command]
+fn project_tree(root: &str) -> Result<ProjectTree, String> {
+    project_tree_at(&canonical_root(root)?)
+}
+
+#[derive(Clone, Serialize)]
+struct TreeChanged {
+    root: String,
+    paths: Vec<String>,
+}
+
+struct ProjectWatch {
+    root: PathBuf,
+    _watcher: RecommendedWatcher,
+}
+
+#[derive(Default)]
+struct ProjectWatchManager {
+    current: Mutex<Option<ProjectWatch>>,
+}
+
+#[command]
+fn watch_project(
+    root: &str,
+    manager: State<'_, ProjectWatchManager>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let root_path = canonical_root(root)?;
+    {
+        let current = manager.current.lock().map_err(|_| "lock failed".to_string())?;
+        if let Some(watch) = current.as_ref() {
+            if watch.root == root_path {
+                return Ok(());
+            }
+        }
+    }
+
+    let watch_root = root_path.clone();
+    let root_key = root_path.to_string_lossy().into_owned();
+    let mut watcher = recommended_watcher(move |result: notify::Result<Event>| {
+        let Ok(event) = result else { return };
+        let paths: Vec<String> = event
+            .paths
+            .iter()
+            .filter_map(|path| path.strip_prefix(&watch_root).ok())
+            .filter(|rel| {
+                if rel.components().next().map(|c| c.as_os_str() == ".groundwork").unwrap_or(false) {
+                    return false;
+                }
+                let ext = rel.extension().and_then(|e| e.to_str());
+                ext == Some("md") || ext.is_none()
+            })
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+            .collect();
+        if !paths.is_empty() {
+            let _ = app.emit("project-tree-changed", TreeChanged { root: root_key.clone(), paths });
+        }
+    })
+    .map_err(|e| format!("failed to create file watcher: {}", e))?;
+    watcher
+        .watch(&root_path, RecursiveMode::Recursive)
+        .map_err(|e| format!("failed to watch project: {}", e))?;
+
+    let mut current = manager.current.lock().map_err(|_| "lock failed".to_string())?;
+    *current = Some(ProjectWatch { root: root_path, _watcher: watcher });
+    Ok(())
 }
 
 #[command]
@@ -466,8 +546,8 @@ fn pty_resize(manager: State<'_, PtyManager>, id: String, cols: u16, rows: u16) 
 
 #[command]
 fn pty_kill(manager: State<'_, PtyManager>, id: String) -> Result<(), String> {
-    let sessions = manager.sessions.lock().map_err(|_| "lock failed".to_string())?;
-    if let Some(session) = sessions.get(&id) {
+    let mut sessions = manager.sessions.lock().map_err(|_| "lock failed".to_string())?;
+    if let Some(session) = sessions.remove(&id) {
         if let Ok(mut child) = session._child.lock() {
             let _ = child.kill();
         }
@@ -486,9 +566,10 @@ fn agent_cli(provider: &str) -> Result<String, String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(PtyManager { sessions: Mutex::new(HashMap::new()) })
+        .manage(ProjectWatchManager::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, save_markdown, create_tree_item, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
+        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, project_tree, watch_project, read_markdown, save_markdown, create_tree_item, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

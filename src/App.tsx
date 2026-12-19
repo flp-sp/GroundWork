@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createProject, createTreeItem, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
+import { createProject, createTreeItem, gitCommit, gitDiff, gitStatus, onProjectTreeChanged, openProject, pickProjectRoot, projectTree, readMarkdown, saveMarkdown, saveProjectConfig, watchProject, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
 import { agentCli, ptyKill, ptySpawn } from "./lib/pty";
 import { clearPtyHistory, startPtyStream } from "./lib/ptyStream";
 import PtyView from "./components/PtyView";
@@ -155,6 +155,12 @@ export default function App() {
   const hasConfigRef = useRef(false);
   const sessionsRef = useRef<Record<string, string>>({});
   const pendingSessionsRef = useRef<Set<string>>(new Set());
+  const sessionGenerationRef = useRef(0);
+  const agentIdentityRef = useRef("");
+  const treeRefreshTimerRef = useRef<number | null>(null);
+  const currentFileRef = useRef(currentFile);
+  const linesRef = useRef(lines);
+  const savedLinesRef = useRef(savedLines);
 
   const [projectRoot, setProjectRoot] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("");
@@ -233,6 +239,70 @@ export default function App() {
   }, [treeMenu]);
 
   useEffect(() => {
+    currentFileRef.current = currentFile;
+    linesRef.current = lines;
+    savedLinesRef.current = savedLines;
+  });
+
+  useEffect(() => {
+    if (!projectRoot) return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    let pendingPaths = new Set<string>();
+    void onProjectTreeChanged((change) => {
+      if (change.root !== projectRoot) return;
+      for (const path of change.paths) pendingPaths.add(path);
+      if (treeRefreshTimerRef.current !== null) window.clearTimeout(treeRefreshTimerRef.current);
+      treeRefreshTimerRef.current = window.setTimeout(() => {
+        treeRefreshTimerRef.current = null;
+        const paths = [...pendingPaths];
+        pendingPaths = new Set();
+        void refreshTreeFromDisk(change.root, paths);
+      }, 150);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      if (treeRefreshTimerRef.current !== null) {
+        window.clearTimeout(treeRefreshTimerRef.current);
+        treeRefreshTimerRef.current = null;
+      }
+    };
+  }, [projectRoot]);
+
+  useEffect(() => {
+    if (!projectRoot) return;
+    void watchProject(projectRoot).catch((e) => setLoadError(String(e)));
+  }, [projectRoot]);
+
+  const agentIdentity = `${projectRoot || ""}|${project.agent}`;
+
+  useEffect(() => {
+    if (agentIdentityRef.current === agentIdentity) return;
+    agentIdentityRef.current = agentIdentity;
+    sessionGenerationRef.current += 1;
+    const next = { ...sessionsRef.current };
+    for (const key of ["home", "a", "b"]) {
+      const id = next[key];
+      if (id) {
+        void ptyKill(id).catch(() => undefined);
+        clearPtyHistory(id);
+      }
+      delete next[key];
+    }
+    sessionsRef.current = next;
+    setSessions(next);
+    setSessionErrors((prev) => {
+      const errors = { ...prev };
+      for (const key of ["home", "a", "b"]) delete errors[key];
+      return errors;
+    });
+  }, [agentIdentity]);
+
+  useEffect(() => {
     void startPtyStream();
   }, []);
 
@@ -247,12 +317,18 @@ export default function App() {
 
     void (async () => {
       await startPtyStream();
+      const generation = sessionGenerationRef.current;
       for (const item of wanted) {
         if (sessionsRef.current[item.key] || pendingSessionsRef.current.has(item.key)) continue;
         pendingSessionsRef.current.add(item.key);
         try {
           const command = item.provider ? await agentCli(item.provider) : undefined;
           const id = await ptySpawn({ root: projectRoot, command, cols: 120, rows: 24, label: item.label });
+          if (generation !== sessionGenerationRef.current) {
+            void ptyKill(id).catch(() => undefined);
+            clearPtyHistory(id);
+            continue;
+          }
           sessionsRef.current = { ...sessionsRef.current, [item.key]: id };
           setSessions(sessionsRef.current);
           setSessionErrors((prev) => {
@@ -384,15 +460,45 @@ export default function App() {
     setCurrentFile(path);
     setEditLine(null);
     setSaveStatus("");
-    if (projectRoot) {
-      try {
-        const content = await readMarkdown(projectRoot, path);
-        const loaded = content.split("\n");
-        setLines((prev) => ({ ...prev, [path]: loaded }));
-        setSavedLines((prev) => ({ ...prev, [path]: loaded }));
-      } catch (e) {
-        setLoadError(String(e));
+    if (!projectRoot) return;
+    if (savedLines[path] !== undefined || lines[path] !== undefined) return;
+    try {
+      const content = await readMarkdown(projectRoot, path);
+      const loaded = content.split("\n");
+      setLines((prev) => ({ ...prev, [path]: loaded }));
+      setSavedLines((prev) => ({ ...prev, [path]: loaded }));
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }
+
+  async function refreshTreeFromDisk(root: string, changedPaths: string[] = []) {
+    try {
+      const tree = await projectTree(root);
+      setRealFiles(tree.files);
+      setRealDirs(tree.dirs);
+      const active = currentFileRef.current;
+      const exists = tree.files.some((f) => f.path === active);
+      if (!active || !exists) {
+        if (active) setSaveStatus("Arquivo removido fora do app");
+        setCurrentFile("");
+        setEditLine(null);
+        return;
       }
+      if (changedPaths.length > 0 && !changedPaths.includes(active)) return;
+      const current = linesRef.current[active];
+      const saved = savedLinesRef.current[active];
+      const dirty = !!current && (!saved || current.join("\n") !== saved.join("\n"));
+      if (dirty) {
+        setSaveStatus("Arquivo alterado fora do app — alterações locais preservadas");
+        return;
+      }
+      const content = await readMarkdown(root, active);
+      const loaded = content.split("\n");
+      setLines((prev) => ({ ...prev, [active]: loaded }));
+      setSavedLines((prev) => ({ ...prev, [active]: loaded }));
+    } catch (e) {
+      setLoadError(String(e));
     }
   }
 
@@ -578,7 +684,12 @@ export default function App() {
         <div className="resizer" onMouseDown={(e) => startResize("tree", e, 1)} />
         <section className="pn" id="ed" style={{ flex: 1 }}>
           <div className="hd">{projectRoot ? `${currentFile.replace(/\//g, " / ")}${isDirty(currentFile) ? " *" : ""}` : "Nenhum projeto aberto"}</div>
-          <div id="doc">
+          <div
+            id="doc"
+            onClick={() => {
+              if (projectRoot && fileLines.length <= 1 && !fileLines[0]?.trim() && editLine !== 0) setEditLine(0);
+            }}
+          >
             {!projectRoot && <p style={{ color: "var(--mu)", fontSize: 13 }}>Abra um projeto em Novo projeto para visualizar e editar arquivos Markdown.</p>}
             {projectRoot && fileLines.length === 0 && <p style={{ color: "var(--mu)", fontSize: 13 }}>Selecione um arquivo Markdown na árvore.</p>}
             {projectRoot && fileLines.map((line, i) => {

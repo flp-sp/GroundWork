@@ -22,6 +22,7 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 ### R3 — Home
 - Exibe árvore de arquivos com **todos os arquivos Markdown** e **todas as pastas** do projeto (inclusive vazias).
 - Permite criar pastas e arquivos Markdown pela árvore usando o menu de botão direito (decisão em `AGENTS.md` §12).
+- Mudanças externas feitas no sistema de arquivos (por exemplo, pelo terminal) atualizam a árvore automaticamente.
 - Exibe editor Markdown com **live preview em tempo real** (estilo Obsidian).
 - Exibe painel do agente principal (agente escolhido nas configurações do projeto).
 - Exibe terminal normal na área inferior (ocultável).
@@ -31,12 +32,13 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 - Salvamento é manual: `Ctrl+S` grava somente o arquivo aberto no editor (decisão em `AGENTS.md` §12).
 - Arquivo com alterações não salvas é indicado com `*` no cabeçalho e aviso na barra de status; após salvar, a barra confirma o arquivo salvo.
 - Ao trocar de arquivo, edições não salvas permanecem em memória por arquivo.
-- Arquivo criado pela árvore abre diretamente no modo de edição.
+- Arquivo criado pela árvore abre diretamente no modo de edição; em arquivo vazio, clicar em qualquer lugar do corpo do editor também ativa a edição.
 - No MVP, o alvo é reproduzir a experiência do protótipo (visual/fluxo). Detalhes de parsing/comportamentos avançados: pendente.
 
 ### R5 — Telas de agente
 - Uma tela por provedor (Claude, OpenAI, OpenCode), versão expandida do agente.
 - Mostra painel de informações do agente (grupos do protótipo: Tokens, Info, MCPs) com dados reais quando disponíveis; no MVP pode usar estado vazio/mock claramente identificado.
+- Ao abrir um projeto com agente principal diferente, a sessão do agente é recriada com o CLI correspondente.
 - Permite dividir a tela em duas sessões.
 - As duas sessões podem ser de agentes diferentes.
 - Na divisão, o painel de informações fica oculto (comportamento do protótipo).
