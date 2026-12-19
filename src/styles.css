@@ -58,8 +58,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pill:focus { box-shadow: 0 0 0 2px var(--ac); }
 #term { height: 200px; border-top: 2px solid var(--ln); background: #12120c; display: flex; flex-direction: column; position: relative; }
 #term .hd { padding: 4px 14px; font-weight: 400; font-size: 12px; color: var(--mu); }
-#term .log { padding: 6px 14px; }
-#term .pill { border-radius: 6px; background: #1e1e16; padding: 5px 10px; margin: 0 14px 8px; font: 13px monospace; }
+.pty-host { flex: 1; min-height: 0; min-width: 0; overflow: hidden; padding: 6px 4px 6px 10px; background: #12120c; }
+.pty-host .xterm { height: 100%; }
+.pty-host .xterm-viewport { background: transparent !important; }
+.pty-host .xterm-screen { margin: 0; }
 #st { border-top: 2px solid var(--ln); display: flex; align-items: center; padding: 0 12px; font-size: 12px; color: var(--mu); gap: 14px; }
 #st button { background: none; border: 0; color: var(--mu); cursor: pointer; font-size: 12px; }
 #st button:hover { color: var(--tx); }

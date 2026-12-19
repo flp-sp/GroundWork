@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createProject, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
-import { agentCli, onPtyOutput, ptyKill, ptySpawn, ptyWrite } from "./lib/pty";
+import { agentCli, ptyKill, ptySpawn } from "./lib/pty";
+import { clearPtyHistory, startPtyStream } from "./lib/ptyStream";
+import PtyView from "./components/PtyView";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
@@ -117,8 +119,6 @@ export default function App() {
   );
   const [editLine, setEditLine] = useState<number | null>(null);
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ specs: true, "specs/001-login": true, steering: true });
-  const [agentInputs, setAgentInputs] = useState<Record<string, string>>({});
-  const [termInput, setTermInput] = useState("");
   const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
     agent: "claude",
     sdd: "Kiro",
@@ -131,7 +131,6 @@ export default function App() {
   const [diffText, setDiffText] = useState("");
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Record<string, string>>({});
-  const [ptyOutputs, setPtyOutputs] = useState<Record<string, string>>({});
   const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
 
   const [sizes, setSizes] = useState<LayoutSizes>(() => {
@@ -196,16 +195,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    void onPtyOutput((payload) => {
-      if (cancelled) return;
-      setPtyOutputs((prev) => ({ ...prev, [payload.sessionId]: (prev[payload.sessionId] || "") + payload.data }));
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlisten = fn;
-    });
-    return () => { cancelled = true; unlisten?.(); };
+    void startPtyStream();
   }, []);
 
   useEffect(() => {
@@ -218,12 +208,19 @@ export default function App() {
     }
 
     void (async () => {
+      await startPtyStream();
       for (const item of wanted) {
         if (sessions[item.key]) continue;
         try {
           const command = item.provider ? await agentCli(item.provider) : undefined;
           const id = await ptySpawn({ root: projectRoot, command, cols: 120, rows: 24, label: item.label });
           setSessions((prev) => ({ ...prev, [item.key]: id }));
+          setSessionErrors((prev) => {
+            if (!prev[item.key]) return prev;
+            const next = { ...prev };
+            delete next[item.key];
+            return next;
+          });
         } catch (e) {
           setSessionErrors((prev) => ({ ...prev, [item.key]: String(e) }));
         }
@@ -232,6 +229,7 @@ export default function App() {
       for (const [key, id] of Object.entries(sessions)) {
         if (!wantedKeys.includes(key)) {
           void ptyKill(id).catch(() => undefined);
+          clearPtyHistory(id);
         }
       }
     })();
@@ -259,37 +257,6 @@ export default function App() {
       if (first) setProject((p) => ({ ...p, agent: first }));
     }
   }, [enabled, project.agent]);
-
-  async function sendAgent(key: string, value: string) {
-    const text = value.trim();
-    if (!text) return;
-    const id = sessions[key];
-    setAgentInputs((prev) => ({ ...prev, [key]: "" }));
-    if (!id) {
-      setSessionErrors((prev) => prev[key] ? prev : { ...prev, [key]: "Sessão não iniciada." });
-      return;
-    }
-    try {
-      await ptyWrite(id, text + "\r");
-    } catch (e) {
-      setSessionErrors((prev) => ({ ...prev, [key]: String(e) }));
-    }
-  }
-  async function sendTerm(value: string) {
-    const text = value.trim();
-    if (!text) return;
-    const id = sessions.term;
-    setTermInput("");
-    if (!id) {
-      setSessionErrors((prev) => prev.term ? prev : { ...prev, term: "Terminal não iniciado." });
-      return;
-    }
-    try {
-      await ptyWrite(id, text + "\r");
-    } catch (e) {
-      setSessionErrors((prev) => ({ ...prev, term: String(e) }));
-    }
-  }
 
   function updateLine(file: string, index: number, value: string) {
     setLines((prev) => {
@@ -376,22 +343,13 @@ export default function App() {
   }
 
   function agentPane(key: string, agent: AgentKey, extra?: React.ReactNode) {
-    const output = ptyOutputs[sessions[key] || ""] || "";
     return (
       <section className="pn" style={{ flex: 1 }}>
         <div className="hd">
           {AGENTS[agent].badge ? <b>{AGENTS[agent].badge}</b> : AGENTS[agent].icon} {AGENTS[agent].name}
           {extra}
         </div>
-        <div className="log" style={{ whiteSpace: "pre-wrap" }}>{output || <span style={{ color: sessionErrors[key] ? "#e08a8a" : "var(--mu)" }}>{sessionErrors[key] || "Sessão iniciada."}</span>}</div>
-        <input
-          className="pill"
-          value={agentInputs[key] || ""}
-          onChange={(e) => setAgentInputs((p) => ({ ...p, [key]: e.target.value }))}
-          onKeyDown={(e) => { if (e.key === "Enter") void sendAgent(key, e.currentTarget.value); }}
-          placeholder="Pergunte ou dê uma instrução…"
-          aria-label="Mensagem ao agente"
-        />
+        <PtyView sessionId={sessions[key]} error={sessionErrors[key]} />
       </section>
     );
   }
@@ -485,10 +443,7 @@ export default function App() {
         <div className="resizer" onMouseDown={(e) => startResize("agent", e, -1)} />
         <section className="pn" id="agp" style={{ width: sizes.agent }}>
           <div className="hd">{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></div>
-          <div className="log" style={{ whiteSpace: "pre-wrap" }}>
-            {ptyOutputs[sessions.home || ""] || <span style={{ color: sessionErrors.home ? "#e08a8a" : "var(--mu)" }}>{sessionErrors.home || "Sessão iniciada."}</span>}
-          </div>
-          <input className="pill" value={agentInputs.home || ""} onChange={(e) => setAgentInputs((p) => ({ ...p, home: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") void sendAgent("home", e.currentTarget.value); }} placeholder="Pergunte ou dê uma instrução…" aria-label="Mensagem ao agente" />
+          <PtyView sessionId={sessions.home} error={sessionErrors.home} />
         </section>
       </>
     );
@@ -781,10 +736,7 @@ export default function App() {
             <div id="term" style={{ height: sizes.terminal }}>
               <div className="hd">Terminal <span className="r"><button className="mini" onClick={() => setTermOpen(false)}>Ocultar</button></span></div>
               <div className="resizer resizer-h" onMouseDown={(e) => startResize("terminal", e, -1, "y")} />
-              <div className="log" id="l-t" style={{ whiteSpace: "pre-wrap" }}>
-                {ptyOutputs[sessions.term || ""] || <span style={{ color: sessionErrors.term ? "#e08a8a" : "var(--mu)" }}>{sessionErrors.term || "Terminal pronto."}</span>}
-              </div>
-              <input className="pill" value={termInput} onChange={(e) => setTermInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void sendTerm(e.currentTarget.value); }} placeholder="$" aria-label="Terminal" />
+              <PtyView sessionId={sessions.term} error={sessionErrors.term} />
             </div>
           )}
         </div>
