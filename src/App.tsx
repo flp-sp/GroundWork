@@ -1,51 +1,533 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useEffect, useMemo, useState } from "react";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+type AgentKey = "claude" | "codex" | "opencode";
+type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
+type Tab = "app" | "proj";
+type Cx = "Simples" | "Médio" | "Complexo";
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+const AGENTS: Record<AgentKey, { name: string; icon: string; badge?: string }> = {
+  claude: { name: "Claude", icon: "✺" },
+  codex: { name: "Codex", icon: "◎" },
+  opencode: { name: "OpenCode", icon: "O", badge: "O" },
+};
+
+const FILES: Record<string, string> = {
+  "constitution.md":
+    "# Constituição\n> Princípios que valem para todas as features.\n- Testes antes de merge\n- Nada de segredos no repositório",
+  "steering/product.md": "# Produto\nLoja online para pequenos varejistas.",
+  "steering/tech.md": "# Tecnologia\n- Next.js\n- PostgreSQL",
+  "steering/structure.md": "# Estrutura\nCódigo em `src/`, testes em `tests/`.",
+  "specs/001-login/requirements.md":
+    "# Login com e-mail\nO usuário entra com e-mail e senha.\n## Critérios de aceite\n- Quando o e-mail é válido, o sistema **deve** criar a sessão\n- Quando a senha falha 5 vezes, o sistema *deve* bloquear a conta\n1. Primeiro passo do fluxo\n2. Segundo passo do fluxo\n> Isso é uma citação: clique em qualquer linha para editar\n- [x] Escrever requisitos\n- [ ] Revisar design",
+  "specs/001-login/design.md": "# Design do login\nSessão em cookie `httpOnly`.",
+  "specs/001-login/tasks.md":
+    "# Tarefas\n- [x] Criar tabela de usuários\n- [ ] Rota POST /login\n- [ ] Tela de login",
+};
+
+const TREES: Record<Cx, string> = {
+  Simples: `.groundwork/\n├── project.md\n└── specs/\n    └── 001-feature/\n        ├── spec.md\n        └── tasks.md`,
+  Médio: `.groundwork/\n├── constitution.md\n├── steering/ (product, tech, structure)\n└── specs/\n    └── 001-feature/\n        ├── requirements.md\n        ├── design.md\n        └── tasks.md`,
+  Complexo: `.groundwork/\n├── project.md · constitution.md\n├── steering/\n├── planning/ (prd, architecture, epics, decisions/)\n├── specs/<capacidade>/spec.md\n├── changes/<id>/ (proposal, design, tasks, deltas)\n└── archive/`,
+};
+
+const AGENT_ORDER: AgentKey[] = ["claude", "codex", "opencode"];
+
+function escapeHtml(s: string) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function inlineMd(s: string) {
+  return escapeHtml(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+}
+function blockClass(line: string) {
+  if (/^- \[[ x]\]/.test(line)) return "tk";
+  if (/^([-*]|\d+\.) /.test(line)) return "li";
+  if (/^>/.test(line)) return "q";
+  return "";
+}
+function renderLine(line: string) {
+  const h = line.match(/^(#{1,3}) (.*)/);
+  if (h) {
+    const html = { __html: inlineMd(h[2]) };
+    if (h[1].length === 1) return <h1 dangerouslySetInnerHTML={html} />;
+    if (h[1].length === 2) return <h2 dangerouslySetInnerHTML={html} />;
+    return <h3 dangerouslySetInnerHTML={html} />;
+  }
+  if (/^- \[[ x]\]/.test(line)) {
+    const text = line.replace(/^- \[[ x]\] /, "");
+    return (
+      <>
+        <i />
+        <span dangerouslySetInnerHTML={{ __html: inlineMd(text) }} />
+      </>
+    );
+  }
+  if (/^[-*] /.test(line)) return <span dangerouslySetInnerHTML={{ __html: inlineMd(line.replace(/^[-*] /, "")) }} />;
+  const n = line.match(/^(\d+)\. (.*)/);
+  if (n) return <span dangerouslySetInnerHTML={{ __html: inlineMd(n[2]) }} />;
+  if (/^> ?/.test(line)) return <span dangerouslySetInnerHTML={{ __html: inlineMd(line.replace(/^> ?/, "")) }} />;
+  if (!line.trim()) return <span>&nbsp;</span>;
+  return <span dangerouslySetInnerHTML={{ __html: inlineMd(line) }} />;
+}
+function marker(line: string) {
+  const n = line.match(/^(\d+)\./);
+  if (n) return `${n[1]}.`;
+  if (/^[-*] /.test(line)) return "•";
+  return undefined;
+}
+
+function buildTree(paths: string[]) {
+  const out: { path: string; label: string; depth: number; kind: "dir" | "file" }[] = [];
+  const seen = new Set<string>();
+  for (const p of paths.sort()) {
+    const parts = p.split("/");
+    let acc = "";
+    parts.forEach((part, i) => {
+      const prev = acc;
+      acc = acc ? `${acc}/${part}` : part;
+      const isFile = i === parts.length - 1;
+      if (!isFile) {
+        if (seen.has(acc)) return;
+        seen.add(acc);
+        out.push({ path: acc, label: part, depth: i, kind: "dir" });
+      } else {
+        out.push({ path: acc, label: part, depth: i, kind: "file", _prev: prev } as any);
+      }
+    });
+  }
+  return out;
+}
+
+export default function App() {
+  const [mode, setMode] = useState<Mode>("home");
+  const [enabled, setEnabled] = useState<Record<AgentKey, boolean>>({ claude: true, codex: true, opencode: false });
+  const [project, setProject] = useState<{ agent: AgentKey; sdd: string; cx: Cx }>({ agent: "claude", sdd: "Kiro", cx: "Médio" });
+  const [termOpen, setTermOpen] = useState(true);
+  const [split, setSplit] = useState(false);
+  const [pane2, setPane2] = useState<AgentKey>("codex");
+  const [settingsTab, setSettingsTab] = useState<Tab>("app");
+  const [currentFile, setCurrentFile] = useState("specs/001-login/requirements.md");
+  const [lines, setLines] = useState<Record<string, string[]>>(
+    () => Object.fromEntries(Object.entries(FILES).map(([k, v]) => [k, v.split("\n")]))
+  );
+  const [editLine, setEditLine] = useState<number | null>(null);
+  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ specs: true, "specs/001-login": true, steering: true });
+  const [agentLogs, setAgentLogs] = useState<Record<string, string[]>>({});
+  const [agentInputs, setAgentInputs] = useState<Record<string, string>>({});
+  const [termLines, setTermLines] = useState<string[]>(["~/loja-online"]);
+  const [termInput, setTermInput] = useState("");
+  const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
+    agent: "claude",
+    sdd: "Kiro",
+    cx: "Médio",
+    name: "loja-online",
+  });
+  const [commitMsg, setCommitMsg] = useState("");
+  const [commitStatus, setCommitStatus] = useState("");
+
+  const enabledAgents = useMemo(() => AGENT_ORDER.filter((a) => enabled[a]), [enabled]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "'") {
+        e.preventDefault();
+        setTermOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled[project.agent]) {
+      const first = AGENT_ORDER.find((a) => enabled[a]);
+      if (first) setProject((p) => ({ ...p, agent: first }));
+    }
+  }, [enabled, project.agent]);
+
+  function sendAgent(logKey: string) {
+    const value = (agentInputs[logKey] || "").trim();
+    if (!value) return;
+    setAgentLogs((prev) => ({ ...prev, [logKey]: [...(prev[logKey] || []), `› ${value}`, "(resposta de exemplo)"] }));
+    setAgentInputs((prev) => ({ ...prev, [logKey]: "" }));
+  }
+  function sendTerm() {
+    const value = termInput.trim();
+    if (!value) return;
+    setTermLines((prev) => [...prev, `$ ${value}`, "(terminal de exemplo — integração PTY pendente)"]);
+    setTermInput("");
+  }
+
+  function updateLine(file: string, index: number, value: string) {
+    setLines((prev) => {
+      const next = [...(prev[file] || [])];
+      next[index] = value;
+      return { ...prev, [file]: next };
+    });
+  }
+
+  function onEditorKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>, file: string, index: number) {
+    const fileLines = lines[file] || [];
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const cur = fileLines[index] || "";
+      const m = cur.match(/^(- |\d+\. |> |- \[ \] |- \[x\] )/);
+      let prefix = "";
+      if (m && cur.length > m[0].length) {
+        const raw = m[0];
+        const num = raw.match(/^(\d+)\. /);
+        prefix = num ? `${Number(num[1]) + 1}. ` : raw.replace("[x]", "[ ]");
+      }
+      const next = [...fileLines];
+      next.splice(index + 1, 0, prefix);
+      setLines((prev) => ({ ...prev, [file]: next }));
+      setEditLine(index + 1);
+    } else if (e.key === "Backspace" && !(e.target as HTMLTextAreaElement).value && fileLines.length > 1) {
+      e.preventDefault();
+      const next = [...fileLines];
+      next.splice(index, 1);
+      setLines((prev) => ({ ...prev, [file]: next }));
+      setEditLine(Math.max(0, index - 1));
+    } else if (e.key === "ArrowUp" && index > 0) {
+      e.preventDefault();
+      setEditLine(index - 1);
+    } else if (e.key === "ArrowDown" && index < fileLines.length - 1) {
+      e.preventDefault();
+      setEditLine(index + 1);
+    } else if (e.key === "Escape") {
+      setEditLine(null);
+    }
+  }
+
+  const tree = useMemo(() => buildTree(Object.keys(lines)), [lines]);
+  const visibleTree = tree.filter((node) => {
+    const parent = node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : "";
+    if (!parent) return true;
+    const parts = node.path.split("/");
+    // visible if every ancestor dir is open
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      if (!openDirs[acc]) return false;
+    }
+    return true;
+  });
+
+  const navItems: { key: Mode; icon: string; label: string; badge?: string }[] = [
+    { key: "home", icon: "⌂", label: "Início" },
+    ...enabledAgents.map((a) => ({ key: a as Mode, icon: AGENTS[a].icon, label: AGENTS[a].name, badge: AGENTS[a].badge })),
+    { key: "git", icon: "⑂", label: "Git" },
+  ];
+
+  function toggleProvider(a: AgentKey) {
+    setEnabled((prev) => {
+      const onCount = Object.values(prev).filter(Boolean).length;
+      if (prev[a] && onCount === 1) return prev;
+      return { ...prev, [a]: !prev[a] };
+    });
+  }
+
+  function agentPane(logKey: string, agent: AgentKey, extra?: React.ReactNode) {
+    const log = agentLogs[logKey] || ["sessão iniciada · modelo demonstrativo"];
+    return (
+      <section className="pn" style={{ flex: 1 }}>
+        <div className="hd">
+          {AGENTS[agent].badge ? <b>{AGENTS[agent].badge}</b> : AGENTS[agent].icon} {AGENTS[agent].name}
+          {extra}
+        </div>
+        <div className="log">
+          {log.map((line, i) => (
+            <div key={i} className={line.startsWith("›") ? "u" : "m"}>{line}</div>
+          ))}
+        </div>
+        <input
+          className="pill"
+          value={agentInputs[logKey] || ""}
+          onChange={(e) => setAgentInputs((p) => ({ ...p, [logKey]: e.target.value }))}
+          onKeyDown={(e) => { if (e.key === "Enter") sendAgent(logKey); }}
+          placeholder="Pergunte ou dê uma instrução…"
+          aria-label="Mensagem ao agente"
+        />
+      </section>
+    );
+  }
+
+  function infoPanel(agent: AgentKey) {
+    return (
+      <aside className="pn" id="inf">
+        <h4>Tokens</h4>
+        <div className="meter"><i style={{ width: "38%" }} /></div>
+        <div className="kv"><span>Contexto</span><span>76k / 200k</span></div>
+        <div className="kv"><span>Entrada</span><span>61.200</span></div>
+        <div className="kv"><span>Saída</span><span>14.800</span></div>
+        <h4>Info</h4>
+        <div className="kv"><span>Agente</span><span>{AGENTS[agent].name}</span></div>
+        <div className="kv"><span>Modelo</span><span>—</span></div>
+        <div className="kv"><span>Pasta</span><span>~/projeto</span></div>
+        <div className="kv"><span>Sessão</span><span>a41f</span></div>
+        <h4>MCPs</h4>
+        {["filesystem", "github", "postgres"].map((m, i) => (
+          <div className="tg" key={m}>
+            <span>{m}</span>
+            <button className={`sw ${i < 2 ? "on" : ""}`} aria-label={m} onClick={(e) => e.currentTarget.classList.toggle("on")} />
+          </div>
+        ))}
+        <p style={{ color: "var(--mu)", fontSize: 11.5, marginTop: 12 }}>Valores de exemplo. Os reais dependem do que cada agente expõe.</p>
+      </aside>
+    );
+  }
+
+  function renderHome() {
+    const fileLines = lines[currentFile] || [];
+    return (
+      <>
+        <aside className="pn" id="tree">
+          <div className="hd" style={{ padding: "4px 14px", border: 0, color: "var(--mu)", fontSize: 12 }}>
+            Markdown
+            <span className="r"><button className="mini" onClick={() => setMode("wiz")}>Novo projeto</button></span>
+          </div>
+          {visibleTree.map((node) => {
+            if (node.kind === "dir") {
+              const isOpen = !!openDirs[node.path];
+              return (
+                <div key={node.path} className="ti" style={{ paddingLeft: 14 + node.depth * 14 }} onClick={() => setOpenDirs((p) => ({ ...p, [node.path]: !p[node.path] }))}>
+                  {isOpen ? "▾" : "▸"} {node.label}
+                </div>
+              );
+            }
+            return (
+              <div key={node.path} className={`ti ${node.path === currentFile ? "cur" : ""}`} style={{ paddingLeft: 14 + node.depth * 14 }}
+                onClick={() => { setCurrentFile(node.path); setEditLine(null); }}>
+                {node.label}
+              </div>
+            );
+          })}
+        </aside>
+        <section className="pn" id="ed" style={{ flex: 1 }}>
+          <div className="hd">{currentFile.replace(/\//g, " / ")}</div>
+          <div id="doc">
+            {fileLines.map((line, i) => {
+              const cls = blockClass(line);
+              const done = /^- \[x\]/.test(line);
+              return (
+                <div
+                  key={i}
+                  className={`blk ${cls} ${done ? "d" : ""}`.trim()}
+                  data-m={marker(line)}
+                  onClick={() => { if (editLine !== i) setEditLine(i); }}
+                >
+                  {editLine === i ? (
+                    <textarea
+                      rows={1}
+                      value={line}
+                      autoFocus
+                      onFocus={(e) => { e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; e.target.setSelectionRange(e.target.value.length, e.target.value.length); }}
+                      onChange={(e) => { updateLine(currentFile, i, e.target.value); e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; }}
+                      onBlur={() => setEditLine(null)}
+                      onKeyDown={(e) => onEditorKeyDown(e, currentFile, i)}
+                    />
+                  ) : (
+                    renderLine(line)
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+        <section className="pn" id="agp">
+          <div className="hd">{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></div>
+          <div className="log">
+            {(agentLogs["home"] || ["sessão iniciada · modelo demonstrativo"]).map((line, i) => (
+              <div key={i} className={line.startsWith("›") ? "u" : "m"}>{line}</div>
+            ))}
+          </div>
+          <input className="pill" value={agentInputs["home"] || ""} onChange={(e) => setAgentInputs((p) => ({ ...p, home: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") sendAgent("home"); }} placeholder="Pergunte ou dê uma instrução…" aria-label="Mensagem ao agente" />
+        </section>
+      </>
+    );
+  }
+
+  function renderAgentView(agent: AgentKey) {
+    const on = enabledAgents;
+    if (split) {
+      const p2 = enabled[pane2] ? pane2 : (on.find((a) => a !== agent) || agent);
+      return (
+        <>
+          {agentPane("a", agent, <span className="r"><button className="mini on" onClick={() => setSplit(false)}>Dividir</button></span>)}
+          {agentPane("b", p2, (
+            <span className="r">
+              <select className="mini" value={p2} onChange={(e) => setPane2(e.target.value as AgentKey)}>
+                {on.map((a) => <option key={a} value={a}>{AGENTS[a].name}</option>)}
+              </select>
+            </span>
+          ))}
+        </>
+      );
+    }
+    return (
+      <>
+        {agentPane("a", agent, <span className="r"><button className="mini" onClick={() => setSplit(true)}>Dividir</button></span>)}
+        {infoPanel(agent)}
+      </>
+    );
+  }
+
+  function renderGit() {
+    return (
+      <>
+        <aside className="pn" style={{ width: 300, flex: "none" }}>
+          <div className="hd">Controle de versão <span className="r" style={{ color: "var(--mu)", fontWeight: 400 }}>main</span></div>
+          <input className="pill" style={{ borderRadius: 6, margin: "10px 14px 6px", width: "calc(100% - 28px)" }} placeholder="Mensagem do commit" aria-label="Mensagem do commit" value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
+          <button className="btn" style={{ margin: "4px 14px 12px" }} onClick={() => setCommitStatus(commitMsg.trim() ? "Commit registrado (exemplo, sem integração Git real)" : "Digite uma mensagem.")}>Fazer commit</button>
+          {commitStatus && <div style={{ color: "var(--mu)", fontSize: 12, padding: "0 16px 8px" }}>{commitStatus}</div>}
+          <div style={{ color: "var(--mu)", fontSize: 12, padding: "4px 16px" }}>Alterações</div>
+          <div className="gi"><b>M</b>specs/001-login/requirements.md</div>
+          <div className="gi"><b>M</b>specs/001-login/tasks.md</div>
+          <div className="gi"><b className="a">A</b>specs/001-login/design.md</div>
+        </aside>
+        <section className="pn" style={{ flex: 1 }}>
+          <div className="hd">requirements.md <span style={{ color: "var(--mu)", fontWeight: 400 }}>diff</span></div>
+          <div className="log" style={{ fontSize: 13 }}>
+            <div className="m">@@ Critérios de aceite @@</div>
+            <div style={{ color: "var(--ok)" }}>+ Quando a senha falha 5 vezes, o sistema deve bloquear a conta</div>
+            <div style={{ color: "#e08a8a" }}>- Bloquear após falhas</div>
+            <div className="m" style={{ marginTop: 12 }}>Diff de exemplo (integração Git real pendente).</div>
+          </div>
+        </section>
+      </>
+    );
+  }
+
+  function renderSettings() {
+    return (
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+        <div className="tabs">
+          <button className={settingsTab === "app" ? "on" : ""} onClick={() => setSettingsTab("app")}>Aplicativo</button>
+          <button className={settingsTab === "proj" ? "on" : ""} onClick={() => setSettingsTab("proj")}>Projeto</button>
+        </div>
+        <div className="pg">
+          {settingsTab === "app" ? (
+            <>
+              <h2>Aplicativo</h2>
+              <p className="s">Vale para todos os projetos.</p>
+              <div className="fd">
+                <label>Agentes disponíveis (cada um ganha uma tela na barra lateral)</label>
+                {AGENT_ORDER.map((a) => (
+                  <div className="tg" key={a} style={{ maxWidth: 300 }}>
+                    <span>{AGENTS[a].name}</span>
+                    <button className={`sw ${enabled[a] ? "on" : ""}`} aria-label={AGENTS[a].name} onClick={() => toggleProvider(a)} />
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <h2>Projeto</h2>
+              <p className="s">Vale só para o projeto aberto.</p>
+              <div className="fd">
+                <label>Agente principal</label>
+                <div className="seg">
+                  {enabledAgents.map((a) => (
+                    <button key={a} className={project.agent === a ? "on" : ""} onClick={() => setProject((p) => ({ ...p, agent: a }))}>{AGENTS[a].name}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="fd">
+                <label>Tipo de SDD</label>
+                <select value={project.sdd} onChange={(e) => setProject((p) => ({ ...p, sdd: e.target.value }))}>
+                  {["Spec Kit", "Kiro", "OpenSpec", "BMAD", "Groundwork"].map((x) => <option key={x}>{x}</option>)}
+                </select>
+              </div>
+              <div className="fd">
+                <label>Complexidade</label>
+                <div className="seg">
+                  {(["Simples", "Médio", "Complexo"] as Cx[]).map((cx) => (
+                    <button key={cx} className={project.cx === cx ? "on" : ""} onClick={() => setProject((p) => ({ ...p, cx }))}>{cx}</button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderWiz() {
+    return (
+      <div className="pg">
+        <h2>Novo projeto</h2>
+        <p className="s">Configurações deste projeto. As do aplicativo ficam em Configurações.</p>
+        <div className="fd"><label>Nome</label><input value={wiz.name} aria-label="Nome" onChange={(e) => setWiz((w) => ({ ...w, name: e.target.value }))} /></div>
+        <div className="fd">
+          <label>Agente primário</label>
+          <div className="seg">
+            {AGENT_ORDER.map((a) => (
+              <button key={a} className={wiz.agent === a ? "on" : ""} onClick={() => setWiz((w) => ({ ...w, agent: a }))}>{AGENTS[a].name}</button>
+            ))}
+          </div>
+        </div>
+        <div className="fd">
+          <label>Tipo de SDD</label>
+          <select value={wiz.sdd} onChange={(e) => setWiz((w) => ({ ...w, sdd: e.target.value }))}>
+            {["Spec Kit", "Kiro", "OpenSpec", "BMAD", "Groundwork"].map((x) => <option key={x}>{x}</option>)}
+          </select>
+        </div>
+        <div className="fd">
+          <label>Complexidade</label>
+          <div className="seg">
+            {(["Simples", "Médio", "Complexo"] as Cx[]).map((cx) => (
+              <button key={cx} className={wiz.cx === cx ? "on" : ""} onClick={() => setWiz((w) => ({ ...w, cx }))}>{cx}</button>
+            ))}
+          </div>
+        </div>
+        <div className="fd"><label>Estrutura que será criada</label><pre className="pv">{TREES[wiz.cx]}</pre></div>
+        <button className="btn" onClick={() => { setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx }); setEnabled((prev) => ({ ...prev, [wiz.agent]: true })); setMode("home"); }}>Criar projeto</button>
+        <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 10 }}>Exemplo de fluxo (criação real de arquivos pendente).</p>
+      </div>
+    );
   }
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+    <div id="app">
+      <div id="top">Groundwork <span>— {wiz.name || "projeto"}</span></div>
+      <div id="row">
+        <nav id="bar">
+          {navItems.map((item) => (
+            <button key={item.key} className={mode === item.key ? "on" : ""} title={item.label} aria-label={item.label} onClick={() => setMode(item.key)}>
+              {item.badge ? <b>{item.badge}</b> : item.icon}
+            </button>
+          ))}
+          <div className="sp" />
+          <button className={mode === "settings" ? "on" : ""} title="Configurações" aria-label="Configurações" onClick={() => setMode("settings")}>⚙</button>
+        </nav>
+        <div id="work">
+          <div id="main">
+            {mode === "home" && renderHome()}
+            {mode === "git" && renderGit()}
+            {mode === "settings" && renderSettings()}
+            {mode === "wiz" && renderWiz()}
+            {(mode === "claude" || mode === "codex" || mode === "opencode") && renderAgentView(mode)}
+          </div>
+          {termOpen && (
+            <div id="term">
+              <div className="hd">Terminal <span className="r"><button className="mini" onClick={() => setTermOpen(false)}>Ocultar</button></span></div>
+              <div className="log" id="l-t">
+                {termLines.map((line, i) => <div key={i} className={line.startsWith("$") ? "u" : "m"}>{line}</div>)}
+              </div>
+              <input className="pill" value={termInput} onChange={(e) => setTermInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendTerm(); }} placeholder="$" aria-label="Terminal" />
+            </div>
+          )}
+        </div>
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      <div id="st">
+        <span>{project.sdd} · {project.cx}</span>
+        <span>⑂ main</span>
+        <span style={{ flex: 1 }} />
+        <button onClick={() => setTermOpen((v) => !v)}>{termOpen ? "Ocultar" : "Mostrar"} terminal (Ctrl+')</button>
+      </div>
+    </div>
   );
 }
-
-export default App;
