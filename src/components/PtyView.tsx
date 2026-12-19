@@ -109,7 +109,6 @@ export default function PtyView({ sessionId, error }: Props) {
         // Ignore transient sizes while the panel is being resized.
       }
     }
-    term.focus();
   }, [sessionId, error]);
 
   return <div className="pty-host" ref={hostRef} />;
