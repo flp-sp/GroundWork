@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use tauri::command;
 
+mod templates;
+
 #[command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
@@ -89,8 +91,19 @@ fn open_project(root: &str) -> Result<ProjectInfo, String> {
     })
 }
 
+fn write_template_files(root: &Path, files: &[(&str, &str)]) -> Result<(), String> {
+    for (rel, body) in files {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("failed to create directory: {}", e))?;
+        }
+        fs::write(&path, body).map_err(|e| format!("failed to write {}: {}", rel, e))?;
+    }
+    Ok(())
+}
+
 #[command]
-fn create_project(base: &str, name: &str) -> Result<ProjectInfo, String> {
+fn create_project(base: &str, name: &str, complexity: &str) -> Result<ProjectInfo, String> {
     let base_path = canonical_root(base)?;
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -105,10 +118,16 @@ fn create_project(base: &str, name: &str) -> Result<ProjectInfo, String> {
     }
     fs::create_dir(&target).map_err(|e| format!("failed to create project folder: {}", e))?;
 
+    let files = templates::files_for(complexity);
+    write_template_files(&target, &files)?;
+
+    let mut markdown = Vec::new();
+    walk_markdown(&target, &target, &mut markdown)?;
+
     Ok(ProjectInfo {
         root: target.to_string_lossy().into_owned(),
         name: trimmed.to_string(),
-        files: Vec::new(),
+        files: markdown,
     })
 }
 

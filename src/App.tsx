@@ -551,7 +551,7 @@ export default function App() {
       return;
     }
     try {
-      const info = await createProject(wizBase, wiz.name);
+      const info = await createProject(wizBase, wiz.name, wiz.cx);
       applyProject(info);
       setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx });
       setEnabled((prev) => ({ ...prev, [wiz.agent]: true }));
@@ -617,7 +617,7 @@ export default function App() {
         <div className="fd"><label>Estrutura que será criada</label><pre className="pv">{TREES[wiz.cx]}</pre></div>
         <button className="btn" onClick={() => void submitNewProject()}>Criar projeto</button>
         {loadError && <p style={{ color: "#e08a8a", fontSize: 12, marginTop: 10 }}>{loadError}</p>}
-        <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 10 }}>A pasta do projeto é criada vazia. Criação de arquivos da estrutura pendente.</p>
+        <p style={{ color: "var(--mu)", fontSize: 12, marginTop: 10 }}>Os arquivos da estrutura são criados em português-BR, conforme o perfil escolhido.</p>
       </div>
     );
   }

@@ -121,15 +121,14 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 
 ## 10. Decisões em aberto
 
-1. **Compatibilidade vs formato próprio:** abrir projetos de `.kiro/`, `.specify/` + `specs/` e `openspec/` ou usar um formato próprio (`.groundwork/`, nome provisório). Possível meio-termo: formato próprio por padrão com leitura e importação dos existentes.
+1. **Compatibilidade com formatos existentes:** leitura/importação de projetos `.kiro/`, `.specify/` + `specs/` e `openspec/` ainda não decidida. Formato próprio para projetos novos: decidido (ver seção 12).
 2. **Nome definitivo** do produto.
-3. **Como tratar agentes sem CLI** (por exemplo, o Codex): chat próprio, API ou outra abordagem.
+3. **Layout de telas adicionais** além dos modos já listados.
 4. **Como a "estrutura" é escolhida** na criação do projeto: lista separada ou derivada do tipo de SDD.
 5. **Formato dos requisitos:** EARS (Kiro) ou Given/When/Then (OpenSpec).
-6. **Idioma dos templates:** português, inglês ou configurável.
-7. **Integração com agentes:** o app só edita as specs ou também dispara comandos (gerar tasks, implementar etc.).
-8. **Quais serão os próximos modos** da barra lateral, além dos listados.
-9. **Funcionalidades de SDD ainda fora do protótipo:** progresso de tasks por feature, validação estrutural (por exemplo, requisito sem cenário), criação de arquivos pela árvore.
+6. **Integração com agentes:** além das sessões CLI, o app também dispara comandos específicos (gerar tasks, implementar etc.)? A execução de CLI de agente em sessão foi decidida (ver seção 12).
+7. **Quais serão os próximos modos** da barra lateral, além dos listados.
+8. **Funcionalidades de SDD ainda fora do protótipo:** progresso de tasks por feature, validação estrutural (por exemplo, requisito sem cenário), criação de arquivos pela árvore.
 
 ## 11. Arquivos de referência
 
@@ -141,3 +140,10 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 | `docs/constitution.md` | Princípios e limites do projeto (SDD, perfil Médio) |
 | `docs/steering/` | Contexto persistente do produto (product, tech, structure) |
 | `docs/specs/` | Specs por feature/capacidade (MVP: `001-mvp`) |
+
+## 12. Decisões adicionais (19/12/2026)
+
+- **Formato próprio:** projetos novos usam `.groundwork/config.json` na raiz do projeto (decisão 10.1 resolvida para projetos novos; importação de formatos existentes segue em aberto).
+- **Idioma dos templates:** português-BR (decisão 10.6 resolvida).
+- **Git:** backend usa o binário `git` do sistema via Rust (`git` CLI).
+- **Agentes:** CLI configurável por provedor (`claude`, `codex`, `opencode`). Comando ausente no PATH gera erro claro na sessão; sem chat próprio/API nesta etapa (decisão 10.3 resolvida para esta etapa).
