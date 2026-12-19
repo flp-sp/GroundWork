@@ -20,6 +20,7 @@
 
 ## D. Home
 - [ ] Implementar árvore de arquivos Markdown (leitura do projeto aberto).
+- [x] Criar pastas e arquivos Markdown pela árvore (menu de botão direito, nome inline).
 - [ ] Implementar editor Markdown com live preview (abordagem/lib a definir).
 - [ ] Implementar painel do agente principal (UI).
 - [ ] Implementar terminal inferior ocultável (UI + atalho `Ctrl+'`).

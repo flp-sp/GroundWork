@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createProject, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
+import { createProject, createTreeItem, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
 import { agentCli, ptyKill, ptySpawn } from "./lib/pty";
 import { clearPtyHistory, startPtyStream } from "./lib/ptyStream";
 import PtyView from "./components/PtyView";
@@ -9,6 +9,8 @@ type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
 type Tab = "app" | "proj";
 type LayoutSizes = { tree: number; agent: number; info: number; git: number; terminal: number };
 type Cx = "Simples" | "Médio" | "Complexo";
+type TreeMenu = { x: number; y: number; parent: string };
+type NewItem = { parent: string; kind: "dir" | "file"; value: string };
 
 const AGENTS: Record<AgentKey, { name: string; icon: string; badge?: string }> = {
   claude: { name: "Claude", icon: "✺" },
@@ -84,26 +86,28 @@ function marker(line: string) {
   return undefined;
 }
 
-function buildTree(paths: string[]) {
+function buildTree(files: string[], dirs: string[]) {
   const out: { path: string; label: string; depth: number; kind: "dir" | "file" }[] = [];
-  const seen = new Set<string>();
-  for (const p of paths.sort()) {
-    const parts = p.split("/");
-    let acc = "";
-    parts.forEach((part, i) => {
-      const prev = acc;
-      acc = acc ? `${acc}/${part}` : part;
-      const isFile = i === parts.length - 1;
-      if (!isFile) {
-        if (seen.has(acc)) return;
-        seen.add(acc);
-        out.push({ path: acc, label: part, depth: i, kind: "dir" });
-      } else {
-        out.push({ path: acc, label: part, depth: i, kind: "file", _prev: prev } as any);
-      }
-    });
+  const dirSet = new Set(dirs);
+  for (const path of files) {
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) dirSet.add(parts.slice(0, i).join("/"));
   }
+  for (const path of dirSet) {
+    const parts = path.split("/");
+    out.push({ path, label: parts[parts.length - 1] || path, depth: parts.length - 1, kind: "dir" });
+  }
+  for (const path of files) {
+    const parts = path.split("/");
+    out.push({ path, label: parts[parts.length - 1] || path, depth: parts.length - 1, kind: "file" });
+  }
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return out;
+}
+
+function parentPath(path: string) {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? "" : path.slice(0, i);
 }
 
 export default function App() {
@@ -151,7 +155,10 @@ export default function App() {
   const [projectRoot, setProjectRoot] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("");
   const [realFiles, setRealFiles] = useState<MarkdownFile[]>([]);
+  const [realDirs, setRealDirs] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
+  const [treeMenu, setTreeMenu] = useState<TreeMenu | null>(null);
+  const [newItem, setNewItem] = useState<NewItem | null>(null);
   const [wizBase, setWizBase] = useState("");
 
   useEffect(() => {
@@ -197,6 +204,24 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    if (!treeMenu) return;
+    const close = () => setTreeMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("contextmenu", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("contextmenu", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", close);
+    };
+  }, [treeMenu]);
 
   useEffect(() => {
     void startPtyStream();
@@ -317,7 +342,8 @@ export default function App() {
   }
 
   const treePaths = projectRoot ? realFiles.map((f) => f.path) : [];
-  const tree = useMemo(() => buildTree(treePaths), [treePaths]);
+  const treeDirs = projectRoot ? realDirs : [];
+  const tree = useMemo(() => buildTree(treePaths, treeDirs), [treePaths, treeDirs]);
 
   async function selectFile(path: string) {
     setCurrentFile(path);
@@ -333,7 +359,7 @@ export default function App() {
   }
 
   const visibleTree = tree.filter((node) => {
-    const parent = node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : "";
+    const parent = parentPath(node.path);
     if (!parent) return true;
     const parts = node.path.split("/");
     // visible if every ancestor dir is open
@@ -344,6 +370,70 @@ export default function App() {
     }
     return true;
   });
+
+  function openTreeMenu(e: React.MouseEvent, parent: string) {
+    if (!projectRoot) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setNewItem(null);
+    setTreeMenu({ x: e.clientX, y: e.clientY, parent });
+  }
+
+  function beginNewItem(kind: "dir" | "file") {
+    if (!treeMenu) return;
+    const parent = treeMenu.parent;
+    setTreeMenu(null);
+    setNewItem({ parent, kind, value: "" });
+    if (parent) setOpenDirs((p) => ({ ...p, [parent]: true }));
+  }
+
+  async function commitNewItem() {
+    if (!projectRoot || !newItem) return;
+    const name = newItem.value.trim();
+    if (!name) {
+      setNewItem(null);
+      return;
+    }
+    const { parent, kind } = newItem;
+    setLoadError("");
+    try {
+      const info = await createTreeItem(projectRoot, parent, name, kind);
+      setRealFiles(info.files);
+      setRealDirs(info.dirs);
+      if (parent) setOpenDirs((p) => ({ ...p, [parent]: true }));
+      if (kind === "file") {
+        const fileName = name.toLowerCase().endsWith(".md") ? name : `${name}.md`;
+        const path = parent ? `${parent}/${fileName}` : fileName;
+        await selectFile(path);
+      }
+      setNewItem(null);
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }
+
+  function renderNewItemInput() {
+    if (!newItem) return null;
+    const depth = newItem.parent ? newItem.parent.split("/").length : 0;
+    return (
+      <div className="ti" style={{ paddingLeft: 14 + depth * 14 }}>
+        <input
+          className="ti-input"
+          autoFocus
+          aria-label={newItem.kind === "dir" ? "Nome da nova pasta" : "Nome do novo arquivo Markdown"}
+          placeholder={newItem.kind === "dir" ? "nome da pasta" : "nome.md"}
+          value={newItem.value}
+          onChange={(e) => setNewItem((p) => (p ? { ...p, value: e.target.value } : p))}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") void commitNewItem();
+            else if (e.key === "Escape") setNewItem(null);
+          }}
+          onBlur={() => setNewItem(null)}
+        />
+      </div>
+    );
+  }
 
   const navItems: { key: Mode; icon: string; label: string; badge?: string }[] = [
     { key: "home", icon: "⌂", label: "Início" },
@@ -400,7 +490,15 @@ export default function App() {
     const fileLines = lines[currentFile] || [];
     return (
       <>
-        <aside className="pn" id="tree" style={{ width: sizes.tree }}>
+        <aside
+          className="pn"
+          id="tree"
+          style={{ width: sizes.tree }}
+          onContextMenu={(e) => {
+            const target = e.target as HTMLElement;
+            if (!target.closest(".ti")) openTreeMenu(e, "");
+          }}
+        >
           <div className="hd" style={{ padding: "4px 14px", border: 0, color: "var(--mu)", fontSize: 12 }}>
             Markdown
           </div>
@@ -410,19 +508,34 @@ export default function App() {
             if (node.kind === "dir") {
               const isOpen = !!openDirs[node.path];
               return (
-                <div key={node.path} className="ti" style={{ paddingLeft: 14 + node.depth * 14 }} onClick={() => setOpenDirs((p) => ({ ...p, [node.path]: !p[node.path] }))}>
+                <div key={node.path} className="ti" style={{ paddingLeft: 14 + node.depth * 14 }}
+                  onClick={() => setOpenDirs((p) => ({ ...p, [node.path]: !p[node.path] }))}
+                  onContextMenu={(e) => openTreeMenu(e, node.path)}>
                   {isOpen ? "▾" : "▸"} {node.label}
                 </div>
               );
             }
             return (
               <div key={node.path} className={`ti ${node.path === currentFile ? "cur" : ""}`} style={{ paddingLeft: 14 + node.depth * 14 }}
-                onClick={() => void selectFile(node.path)}>
+                onClick={() => void selectFile(node.path)}
+                onContextMenu={(e) => openTreeMenu(e, parentPath(node.path))}>
                 {node.label}
               </div>
             );
           })}
+          {renderNewItemInput()}
         </aside>
+        {treeMenu && (
+          <div
+            className="tree-menu"
+            style={{ left: treeMenu.x, top: treeMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.stopPropagation()}
+          >
+            <button onClick={() => beginNewItem("dir")}>Nova pasta</button>
+            <button onClick={() => beginNewItem("file")}>Novo arquivo Markdown</button>
+          </div>
+        )}
         <div className="resizer" onMouseDown={(e) => startResize("tree", e, 1)} />
         <section className="pn" id="ed" style={{ flex: 1 }}>
           <div className="hd">{projectRoot ? currentFile.replace(/\//g, " / ") : "Nenhum projeto aberto"}</div>
@@ -561,6 +674,8 @@ export default function App() {
   }
 
   function changeMode(next: Mode) {
+    setTreeMenu(null);
+    setNewItem(null);
     setMode(next);
     void persistConfig({ agent: project.agent, sdd: project.sdd, cx: project.cx, mode: next });
   }
@@ -635,6 +750,7 @@ export default function App() {
     setProjectRoot(info.root);
     setProjectName(info.name);
     setRealFiles(info.files);
+    setRealDirs(info.dirs || []);
     setCurrentFile(info.files[0]?.path || "");
     setLines({});
     hasConfigRef.current = !!info.config;

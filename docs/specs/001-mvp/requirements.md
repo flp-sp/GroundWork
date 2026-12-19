@@ -20,7 +20,8 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 - Pode haver mais modos no futuro (não definir agora).
 
 ### R3 — Home
-- Exibe árvore de arquivos com **todos os arquivos Markdown** do projeto.
+- Exibe árvore de arquivos com **todos os arquivos Markdown** e **todas as pastas** do projeto (inclusive vazias).
+- Permite criar pastas e arquivos Markdown pela árvore usando o menu de botão direito (decisão em `AGENTS.md` §12).
 - Exibe editor Markdown com **live preview em tempo real** (estilo Obsidian).
 - Exibe painel do agente principal (agente escolhido nas configurações do projeto).
 - Exibe terminal normal na área inferior (ocultável).
@@ -61,7 +62,7 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 - Mostrar/editar código-fonte do projeto aberto.
 - Spec-as-source.
 - Integração real completa com todos os CLIs de agentes (além do necessário para validar arquitetura).
-- Progresso de tasks por feature, validação estrutural, criação de arquivos pela árvore (pendências do protótipo).
+- Progresso de tasks por feature e validação estrutural (pendências do protótipo). Criação de pastas/arquivos pela árvore: decidida e implementada.
 - Formato próprio definitivo de config (`.groundwork/` etc.) — decisão pendente.
 
 ## Critérios de aceite (alto nível)

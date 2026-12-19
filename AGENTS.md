@@ -128,7 +128,7 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 5. **Formato dos requisitos:** EARS (Kiro) ou Given/When/Then (OpenSpec).
 6. **Integração com agentes:** além das sessões CLI, o app também dispara comandos específicos (gerar tasks, implementar etc.)? A execução de CLI de agente em sessão foi decidida (ver seção 12).
 7. **Quais serão os próximos modos** da barra lateral, além dos listados.
-8. **Funcionalidades de SDD ainda fora do protótipo:** progresso de tasks por feature, validação estrutural (por exemplo, requisito sem cenário), criação de arquivos pela árvore.
+8. **Funcionalidades de SDD ainda fora do protótipo:** progresso de tasks por feature, validação estrutural (por exemplo, requisito sem cenário), renomear/excluir itens pela árvore. Criação de pastas e arquivos pela árvore: decidida (ver seção 12).
 
 ## 11. Arquivos de referência
 
@@ -148,3 +148,7 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Git:** backend usa o binário `git` do sistema via Rust (`git` CLI).
 - **Agentes:** CLI configurável por provedor (`claude`, `codex`, `opencode`). Comando ausente no PATH gera erro claro na sessão; sem chat próprio/API nesta etapa (decisão 10.3 resolvida para esta etapa).
 - **Agente por projeto:** o `.groundwork/config.json` guarda o agente principal e a tela ativa (`active_mode`). Ambos são salvos automaticamente ao trocar de agente/tela e restaurados ao abrir o projeto.
+- **Criação pela árvore:** botão direito abre um menu com "Nova pasta" e "Novo arquivo Markdown". O item é criado dentro da pasta clicada; ao clicar em um arquivo, usa a pasta dele; em área vazia, usa a raiz. O nome é digitado em campo inline (Enter confirma, Esc cancela).
+- **Pastas vazias:** aparecem na árvore mesmo sem arquivos Markdown. A resposta de abertura/criação de projeto inclui a lista de diretórios relativos.
+- **Novo arquivo Markdown:** começa vazio. Se o nome digitado não terminar em `.md`, o app acrescenta a extensão. O arquivo criado é aberto automaticamente no editor.
+- **Validação de nomes:** nomes vazios, com separadores de pasta, iguais a `.`/`..`, começando com ponto ou já existentes são recusados.

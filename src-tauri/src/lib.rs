@@ -39,6 +39,7 @@ pub struct ProjectInfo {
     pub root: String,
     pub name: String,
     pub files: Vec<MarkdownFile>,
+    pub dirs: Vec<String>,
     pub config: Option<ProjectConfig>,
 }
 
@@ -72,7 +73,19 @@ fn write_config(root: &Path, config: &ProjectConfig) -> Result<(), String> {
     fs::write(dir.join("config.json"), raw).map_err(|e| format!("failed to write config: {}", e))
 }
 
-fn walk_markdown(root: &Path, dir: &Path, out: &mut Vec<MarkdownFile>) -> Result<(), String> {
+fn relative_path(root: &Path, path: &Path) -> Result<String, String> {
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| "failed to resolve relative path".to_string())?;
+    Ok(rel.to_string_lossy().replace('\\', "/"))
+}
+
+fn walk_markdown(
+    root: &Path,
+    dir: &Path,
+    files: &mut Vec<MarkdownFile>,
+    dirs: &mut Vec<String>,
+) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("failed to read directory: {}", e))?;
     let mut entries: Vec<_> = entries
         .filter_map(|e| e.ok())
@@ -86,27 +99,24 @@ fn walk_markdown(root: &Path, dir: &Path, out: &mut Vec<MarkdownFile>) -> Result
     for entry in entries {
         let path = entry.path();
         if path.is_dir() {
-            walk_markdown(root, &path, out)?;
+            dirs.push(relative_path(root, &path)?);
+            walk_markdown(root, &path, files, dirs)?;
         } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|_| "failed to resolve relative path".to_string())?
-                .to_string_lossy()
-                .replace('\\', "/");
             let name = path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            out.push(MarkdownFile { path: rel, name });
+            files.push(MarkdownFile {
+                path: relative_path(root, &path)?,
+                name,
+            });
         }
     }
     Ok(())
 }
 
-#[command]
-fn open_project(root: &str) -> Result<ProjectInfo, String> {
-    let root_path = canonical_root(root)?;
+fn project_info(root_path: PathBuf) -> Result<ProjectInfo, String> {
     let name = root_path
         .file_name()
         .unwrap_or_default()
@@ -114,14 +124,21 @@ fn open_project(root: &str) -> Result<ProjectInfo, String> {
         .into_owned();
 
     let mut files = Vec::new();
-    walk_markdown(&root_path, &root_path, &mut files)?;
+    let mut dirs = Vec::new();
+    walk_markdown(&root_path, &root_path, &mut files, &mut dirs)?;
 
     Ok(ProjectInfo {
         root: root_path.to_string_lossy().into_owned(),
         name,
         files,
+        dirs,
         config: read_config(&root_path),
     })
+}
+
+#[command]
+fn open_project(root: &str) -> Result<ProjectInfo, String> {
+    project_info(canonical_root(root)?)
 }
 
 fn write_template_files(root: &Path, files: &[(&str, &str)]) -> Result<(), String> {
@@ -171,15 +188,7 @@ fn create_project(
     };
     write_config(&target, &config)?;
 
-    let mut markdown = Vec::new();
-    walk_markdown(&target, &target, &mut markdown)?;
-
-    Ok(ProjectInfo {
-        root: target.to_string_lossy().into_owned(),
-        name: trimmed.to_string(),
-        files: markdown,
-        config: Some(config),
-    })
+    project_info(target)
 }
 
 #[command]
@@ -190,6 +199,54 @@ fn read_markdown(root: &str, rel: &str) -> Result<String, String> {
         return Err("only markdown files can be read".into());
     }
     fs::read_to_string(path).map_err(|e| format!("failed to read file: {}", e))
+}
+
+#[command]
+fn create_tree_item(root: &str, parent: &str, name: &str, kind: &str) -> Result<ProjectInfo, String> {
+    let root_path = canonical_root(root)?;
+    let parent_path = fs::canonicalize(root_path.join(parent))
+        .map_err(|e| format!("failed to open folder: {}", e))?;
+    if !parent_path.starts_with(&root_path) {
+        return Err("folder outside project root".into());
+    }
+
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("name cannot be empty".into());
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('.')
+    {
+        return Err("invalid name".into());
+    }
+
+    let final_name = if kind == "file" && !trimmed.to_ascii_lowercase().ends_with(".md") {
+        format!("{}.md", trimmed)
+    } else {
+        trimmed.to_string()
+    };
+    let target = parent_path.join(&final_name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err("an item with this name already exists".into());
+    }
+
+    match kind {
+        "dir" => fs::create_dir(&target).map_err(|e| format!("failed to create folder: {}", e))?,
+        "file" => {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|e| format!("failed to create file: {}", e))?;
+        }
+        _ => return Err("unknown item kind".into()),
+    }
+
+    project_info(root_path)
 }
 
 #[derive(Debug, Serialize)]
@@ -421,7 +478,7 @@ pub fn run() {
         .manage(PtyManager { sessions: Mutex::new(HashMap::new()) })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
+        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, create_tree_item, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -11,7 +11,7 @@ export type ProjectConfig = {
   language: string;
   active_mode: string;
 };
-export type ProjectInfo = { root: string; name: string; files: MarkdownFile[]; config: ProjectConfig | null };
+export type ProjectInfo = { root: string; name: string; files: MarkdownFile[]; dirs: string[]; config: ProjectConfig | null };
 
 export async function pickProjectRoot(): Promise<string | null> {
   const result = await open({ directory: true, multiple: false, title: "Selecionar raiz do projeto" });
@@ -38,6 +38,15 @@ export async function saveProjectConfig(root: string, config: ProjectConfig): Pr
 
 export async function readMarkdown(root: string, rel: string): Promise<string> {
   return invoke<string>("read_markdown", { root, rel });
+}
+
+export async function createTreeItem(
+  root: string,
+  parent: string,
+  name: string,
+  kind: "dir" | "file",
+): Promise<ProjectInfo> {
+  return invoke<ProjectInfo>("create_tree_item", { root, parent, name, kind });
 }
 
 export type GitChange = { status: string; path: string };
