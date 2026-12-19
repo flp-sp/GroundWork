@@ -148,6 +148,7 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Git:** backend usa o binário `git` do sistema via Rust (`git` CLI).
 - **Agentes:** CLI configurável por provedor (`claude`, `codex`, `opencode`). Comando ausente no PATH gera erro claro na sessão; sem chat próprio/API nesta etapa (decisão 10.3 resolvida para esta etapa).
 - **Agente por projeto:** o `.groundwork/config.json` guarda o agente principal e a tela ativa (`active_mode`). Ambos são salvos automaticamente ao trocar de agente/tela e restaurados ao abrir o projeto.
+- **Estado inicial sem projeto:** nenhum provedor vem habilitado, portanto a barra lateral não mostra abas de agente e o painel do agente principal exibe apenas "Selecione ou crie um projeto". Ao abrir/criar um projeto, o agente configurado é habilitado normalmente.
 - **Criação pela árvore:** botão direito abre um menu com "Nova pasta" e "Novo arquivo Markdown". O item é criado dentro da pasta clicada; ao clicar em um arquivo, usa a pasta dele; em área vazia, usa a raiz. O nome é digitado em campo inline (Enter confirma, Esc cancela).
 - **Pastas vazias:** aparecem na árvore mesmo sem arquivos Markdown. A resposta de abertura/criação de projeto inclui a lista de diretórios relativos.
 - **Novo arquivo Markdown:** começa vazio. Se o nome digitado não terminar em `.md`, o app acrescenta a extensão. O arquivo criado é aberto automaticamente no editor.
@@ -156,6 +157,6 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Indicador de alterações:** arquivo com alterações não salvas recebe `*` no cabeçalho do editor; a barra de status mostra a quantidade de arquivos não salvos e, após o salvamento, a mensagem `Salvo: <arquivo>`.
 - **Troca de arquivo:** edições não salvas são mantidas em memória por arquivo; voltar ao arquivo recupera essas edições.
 - **Arquivo novo:** ao ser criado, já abre com o campo de edição ativo na linha vazia.
-- **Edição em arquivo vazio:** clicar em qualquer lugar do corpo do editor ativa a edição da primeira linha.
+- **Edição pela área do arquivo:** clicar em qualquer lugar da área do arquivo aberto ativa a edição. Clique sobre uma linha edita aquela linha; clique em área vazia edita a última linha.
 - **Mudanças externas:** backend observa a raiz do projeto com `notify` e emite evento para o frontend recarregar a árvore automaticamente. Se o arquivo aberto estiver limpo, seu conteúdo é recarregado do disco; se houver alterações não salvas, o buffer local é preservado e a barra de status avisa conflito. Arquivo removido fora do app limpa a seleção.
-- **Troca de projeto/agente:** ao mudar a raiz do projeto ou o agente principal, as sessões PTY de agente são encerradas e recriadas com o CLI correto. O terminal comum não é reiniciado.
+- **Troca de projeto/agente:** ao mudar a raiz do projeto, o terminal comum é reiniciado com o diretório da nova raiz; ao mudar apenas o agente principal, as sessões PTY de agente são encerradas e recriadas com o CLI correto e o terminal comum permanece.

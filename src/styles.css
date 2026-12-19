@@ -55,6 +55,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .blk code { background: #2a2a20; padding: 1px 5px; border-radius: 4px; font: 13px monospace; }
 .blk textarea { width: 100%; background: #12120c; border: 1px solid var(--ac); border-radius: 4px; padding: 2px 6px; font: 13px/1.5 monospace; resize: none; outline: 0; overflow: hidden; }
 #agp { width: 340px; flex: none; }
+.agent-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; color: var(--mu); font-size: 13px; text-align: center; }
 .log { flex: 1; overflow: auto; padding: 12px 16px; font: 13px/1.55 monospace; color: #cfccc2; }
 .log .u { color: var(--ac); }
 .log .m { color: var(--mu); }

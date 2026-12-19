@@ -17,6 +17,7 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 ### R2 — Barra lateral / modos
 - Modos visíveis no protótipo: Home, Claude, OpenAI, OpenCode, Git, Configurações.
 - Ícones de agentes (Claude/OpenAI/OpenCode) só aparecem se o provedor estiver habilitado nas configurações do aplicativo.
+- Por padrão, sem projeto aberto, nenhum provedor vem habilitado e a barra lateral não mostra abas de agente.
 - Pode haver mais modos no futuro (não definir agora).
 
 ### R3 — Home
@@ -24,7 +25,7 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 - Permite criar pastas e arquivos Markdown pela árvore usando o menu de botão direito (decisão em `AGENTS.md` §12).
 - Mudanças externas feitas no sistema de arquivos (por exemplo, pelo terminal) atualizam a árvore automaticamente.
 - Exibe editor Markdown com **live preview em tempo real** (estilo Obsidian).
-- Exibe painel do agente principal (agente escolhido nas configurações do projeto).
+- Exibe painel do agente principal (agente escolhido nas configurações do projeto); sem projeto, exibe apenas "Selecione ou crie um projeto".
 - Exibe terminal normal na área inferior (ocultável).
 
 ### R4 — Editor Markdown
@@ -32,12 +33,13 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 - Salvamento é manual: `Ctrl+S` grava somente o arquivo aberto no editor (decisão em `AGENTS.md` §12).
 - Arquivo com alterações não salvas é indicado com `*` no cabeçalho e aviso na barra de status; após salvar, a barra confirma o arquivo salvo.
 - Ao trocar de arquivo, edições não salvas permanecem em memória por arquivo.
-- Arquivo criado pela árvore abre diretamente no modo de edição; em arquivo vazio, clicar em qualquer lugar do corpo do editor também ativa a edição.
+- Arquivo criado pela árvore abre diretamente no modo de edição; clicar em qualquer parte da área do arquivo aberto ativa a edição (linha clicada ou, em área vazia, a última linha).
 - No MVP, o alvo é reproduzir a experiência do protótipo (visual/fluxo). Detalhes de parsing/comportamentos avançados: pendente.
 
 ### R5 — Telas de agente
 - Uma tela por provedor (Claude, OpenAI, OpenCode), versão expandida do agente.
 - Mostra painel de informações do agente (grupos do protótipo: Tokens, Info, MCPs) com dados reais quando disponíveis; no MVP pode usar estado vazio/mock claramente identificado.
+- Sem projeto aberto, não há sessão de agente; as telas de agente exibem "Selecione ou crie um projeto".
 - Ao abrir um projeto com agente principal diferente, a sessão do agente é recriada com o CLI correspondente.
 - Permite dividir a tela em duas sessões.
 - As duas sessões podem ser de agentes diferentes.
@@ -48,6 +50,7 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 - Fica no canto inferior da área de trabalho, acessível a qualquer momento.
 - Pode ser ocultado/exibido (atalho de referência no protótipo: `Ctrl+'`).
 - Compatibilidade real com shell/PTY no Tauri: validação técnica necessária.
+- Ao abrir ou trocar de projeto, o terminal é reiniciado já no diretório da raiz do projeto; trocar apenas o agente não reinicia o terminal.
 
 ### R7 — Git
 - Tela de gerenciamento de versionamento estilo VS Code.

@@ -112,7 +112,7 @@ function parentPath(path: string) {
 
 export default function App() {
   const [mode, setMode] = useState<Mode>("home");
-  const [enabled, setEnabled] = useState<Record<AgentKey, boolean>>({ claude: true, codex: true, opencode: false });
+  const [enabled, setEnabled] = useState<Record<AgentKey, boolean>>({ claude: false, codex: false, opencode: false });
   const [project, setProject] = useState<{ agent: AgentKey; sdd: string; cx: Cx }>({ agent: "claude", sdd: "Kiro", cx: "Médio" });
   const [termOpen, setTermOpen] = useState(true);
   const [split, setSplit] = useState(false);
@@ -154,8 +154,9 @@ export default function App() {
   const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number; axis: "x" | "y" } | null>(null);
   const hasConfigRef = useRef(false);
   const sessionsRef = useRef<Record<string, string>>({});
-  const pendingSessionsRef = useRef<Set<string>>(new Set());
+  const pendingSessionsRef = useRef<Map<string, number>>(new Map());
   const sessionGenerationRef = useRef(0);
+  const sessionRootRef = useRef<string | null>(null);
   const agentIdentityRef = useRef("");
   const treeRefreshTimerRef = useRef<number | null>(null);
   const currentFileRef = useRef(currentFile);
@@ -281,26 +282,31 @@ export default function App() {
   const agentIdentity = `${projectRoot || ""}|${project.agent}`;
 
   useEffect(() => {
-    if (agentIdentityRef.current === agentIdentity) return;
+    const rootChanged = sessionRootRef.current !== projectRoot;
+    const identityChanged = agentIdentityRef.current !== agentIdentity;
+    if (!rootChanged && !identityChanged) return;
+    sessionRootRef.current = projectRoot;
     agentIdentityRef.current = agentIdentity;
     sessionGenerationRef.current += 1;
+    const resetKeys = rootChanged ? ["home", "a", "b", "term"] : ["home", "a", "b"];
     const next = { ...sessionsRef.current };
-    for (const key of ["home", "a", "b"]) {
+    for (const key of resetKeys) {
       const id = next[key];
       if (id) {
         void ptyKill(id).catch(() => undefined);
         clearPtyHistory(id);
       }
       delete next[key];
+      pendingSessionsRef.current.delete(key);
     }
     sessionsRef.current = next;
     setSessions(next);
     setSessionErrors((prev) => {
       const errors = { ...prev };
-      for (const key of ["home", "a", "b"]) delete errors[key];
+      for (const key of resetKeys) delete errors[key];
       return errors;
     });
-  }, [agentIdentity]);
+  }, [agentIdentity, projectRoot]);
 
   useEffect(() => {
     void startPtyStream();
@@ -309,25 +315,29 @@ export default function App() {
   useEffect(() => {
     const wanted: { key: string; label: string; provider?: AgentKey }[] = [];
     if (termOpen) wanted.push({ key: "term", label: "terminal" });
-    if (mode === "home") wanted.push({ key: "home", label: "agent", provider: project.agent });
-    else if (mode === "claude" || mode === "codex" || mode === "opencode") {
-      wanted.push({ key: "a", label: "agent", provider: mode });
-      if (split) wanted.push({ key: "b", label: "agent", provider: pane2 });
+    if (projectRoot) {
+      if (mode === "home") wanted.push({ key: "home", label: "agent", provider: project.agent });
+      else if (mode === "claude" || mode === "codex" || mode === "opencode") {
+        wanted.push({ key: "a", label: "agent", provider: mode });
+        if (split) wanted.push({ key: "b", label: "agent", provider: pane2 });
+      }
     }
 
     void (async () => {
       await startPtyStream();
       const generation = sessionGenerationRef.current;
       for (const item of wanted) {
-        if (sessionsRef.current[item.key] || pendingSessionsRef.current.has(item.key)) continue;
-        pendingSessionsRef.current.add(item.key);
+        if (generation !== sessionGenerationRef.current) return;
+        if (sessionsRef.current[item.key] || pendingSessionsRef.current.get(item.key) === generation) continue;
+        pendingSessionsRef.current.set(item.key, generation);
         try {
           const command = item.provider ? await agentCli(item.provider) : undefined;
+          if (generation !== sessionGenerationRef.current) return;
           const id = await ptySpawn({ root: projectRoot, command, cols: 120, rows: 24, label: item.label });
           if (generation !== sessionGenerationRef.current) {
             void ptyKill(id).catch(() => undefined);
             clearPtyHistory(id);
-            continue;
+            return;
           }
           sessionsRef.current = { ...sessionsRef.current, [item.key]: id };
           setSessions(sessionsRef.current);
@@ -338,11 +348,14 @@ export default function App() {
             return next;
           });
         } catch (e) {
-          setSessionErrors((prev) => ({ ...prev, [item.key]: String(e) }));
+          if (generation === sessionGenerationRef.current) {
+            setSessionErrors((prev) => ({ ...prev, [item.key]: String(e) }));
+          }
         } finally {
-          pendingSessionsRef.current.delete(item.key);
+          if (pendingSessionsRef.current.get(item.key) === generation) pendingSessionsRef.current.delete(item.key);
         }
       }
+      if (generation !== sessionGenerationRef.current) return;
       const wantedKeys = wanted.map((w) => w.key);
       let cleaned = false;
       for (const [key, id] of Object.entries(sessionsRef.current)) {
@@ -598,10 +611,16 @@ export default function App() {
     return (
       <section className="pn" style={{ flex: 1 }}>
         <div className="hd">
-          {AGENTS[agent].badge ? <b>{AGENTS[agent].badge}</b> : AGENTS[agent].icon} {AGENTS[agent].name}
+          {projectRoot ? (
+            <>{AGENTS[agent].badge ? <b>{AGENTS[agent].badge}</b> : AGENTS[agent].icon} {AGENTS[agent].name}</>
+          ) : "Agente"}
           {extra}
         </div>
-        <PtyView key={sessions[key] || "none"} sessionId={sessions[key]} error={sessionErrors[key]} />
+        {projectRoot ? (
+          <PtyView key={sessions[key] || "none"} sessionId={sessions[key]} error={sessionErrors[key]} />
+        ) : (
+          <div className="agent-empty">Selecione ou crie um projeto</div>
+        )}
       </section>
     );
   }
@@ -686,8 +705,12 @@ export default function App() {
           <div className="hd">{projectRoot ? `${currentFile.replace(/\//g, " / ")}${isDirty(currentFile) ? " *" : ""}` : "Nenhum projeto aberto"}</div>
           <div
             id="doc"
-            onClick={() => {
-              if (projectRoot && fileLines.length <= 1 && !fileLines[0]?.trim() && editLine !== 0) setEditLine(0);
+            onClick={(e) => {
+              if (!projectRoot || !currentFile || fileLines.length === 0) return;
+              const target = e.target as HTMLElement;
+              const block = target.closest<HTMLElement>("[data-line]");
+              const index = block ? Number(block.dataset.line) : fileLines.length - 1;
+              if (!Number.isNaN(index) && editLine !== index) setEditLine(index);
             }}
           >
             {!projectRoot && <p style={{ color: "var(--mu)", fontSize: 13 }}>Abra um projeto em Novo projeto para visualizar e editar arquivos Markdown.</p>}
@@ -700,7 +723,7 @@ export default function App() {
                   key={i}
                   className={`blk ${cls} ${done ? "d" : ""}`.trim()}
                   data-m={marker(line)}
-                  onClick={() => { if (editLine !== i) setEditLine(i); }}
+                  data-line={i}
                 >
                   {editLine === i ? (
                     <textarea
@@ -722,8 +745,16 @@ export default function App() {
         </section>
         <div className="resizer" onMouseDown={(e) => startResize("agent", e, -1)} />
         <section className="pn" id="agp" style={{ width: sizes.agent }}>
-          <div className="hd">{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></div>
-          <PtyView key={sessions.home || "none"} sessionId={sessions.home} error={sessionErrors.home} />
+          <div className="hd">
+            {projectRoot ? (
+              <>{AGENTS[project.agent].badge ? <b>{AGENTS[project.agent].badge}</b> : AGENTS[project.agent].icon} {AGENTS[project.agent].name} <span style={{ color: "var(--mu)", fontWeight: 400 }}>agente principal</span></>
+            ) : "Agente principal"}
+          </div>
+          {projectRoot ? (
+            <PtyView key={sessions.home || "none"} sessionId={sessions.home} error={sessionErrors.home} />
+          ) : (
+            <div className="agent-empty">Selecione ou crie um projeto</div>
+          )}
         </section>
       </>
     );
@@ -749,7 +780,7 @@ export default function App() {
     return (
       <>
         {agentPane("a", agent, <span className="r"><button className="mini" onClick={() => setSplit(true)}>Dividir</button></span>)}
-        {infoPanel(agent)}
+        {projectRoot && infoPanel(agent)}
       </>
     );
   }
