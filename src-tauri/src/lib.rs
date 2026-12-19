@@ -202,6 +202,16 @@ fn read_markdown(root: &str, rel: &str) -> Result<String, String> {
 }
 
 #[command]
+fn save_markdown(root: &str, rel: &str, content: &str) -> Result<(), String> {
+    let root_path = canonical_root(root)?;
+    let path = safe_file_path(&root_path, rel)?;
+    if path.extension().and_then(|e| e.to_str()) != Some("md") {
+        return Err("only markdown files can be saved".into());
+    }
+    fs::write(path, content).map_err(|e| format!("failed to save file: {}", e))
+}
+
+#[command]
 fn create_tree_item(root: &str, parent: &str, name: &str, kind: &str) -> Result<ProjectInfo, String> {
     let root_path = canonical_root(root)?;
     let parent_path = fs::canonicalize(root_path.join(parent))
@@ -478,7 +488,7 @@ pub fn run() {
         .manage(PtyManager { sessions: Mutex::new(HashMap::new()) })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, create_tree_item, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
+        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, read_markdown, save_markdown, create_tree_item, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

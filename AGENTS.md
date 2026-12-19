@@ -152,3 +152,7 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Pastas vazias:** aparecem na árvore mesmo sem arquivos Markdown. A resposta de abertura/criação de projeto inclui a lista de diretórios relativos.
 - **Novo arquivo Markdown:** começa vazio. Se o nome digitado não terminar em `.md`, o app acrescenta a extensão. O arquivo criado é aberto automaticamente no editor.
 - **Validação de nomes:** nomes vazios, com separadores de pasta, iguais a `.`/`..`, começando com ponto ou já existentes são recusados.
+- **Salvamento manual:** `Ctrl+S` salva **somente o arquivo aberto no editor**, gravando o conteúdo atual via backend. Não há autosave nesta etapa.
+- **Indicador de alterações:** arquivo com alterações não salvas recebe `*` no cabeçalho do editor; a barra de status mostra a quantidade de arquivos não salvos e, após o salvamento, a mensagem `Salvo: <arquivo>`.
+- **Troca de arquivo:** edições não salvas são mantidas em memória por arquivo; voltar ao arquivo recupera essas edições.
+- **Arquivo novo:** ao ser criado, já abre com o campo de edição ativo na linha vazia.

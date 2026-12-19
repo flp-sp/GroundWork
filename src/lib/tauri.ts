@@ -40,6 +40,10 @@ export async function readMarkdown(root: string, rel: string): Promise<string> {
   return invoke<string>("read_markdown", { root, rel });
 }
 
+export async function saveMarkdown(root: string, rel: string, content: string): Promise<void> {
+  await invoke("save_markdown", { root, rel, content });
+}
+
 export async function createTreeItem(
   root: string,
   parent: string,

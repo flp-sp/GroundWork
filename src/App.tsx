@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createProject, createTreeItem, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
+import { createProject, createTreeItem, gitCommit, gitDiff, gitStatus, openProject, pickProjectRoot, readMarkdown, saveMarkdown, saveProjectConfig, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
 import { agentCli, ptyKill, ptySpawn } from "./lib/pty";
 import { clearPtyHistory, startPtyStream } from "./lib/ptyStream";
 import PtyView from "./components/PtyView";
@@ -122,7 +122,11 @@ export default function App() {
   const [lines, setLines] = useState<Record<string, string[]>>(
     () => Object.fromEntries(Object.entries(FILES).map(([k, v]) => [k, v.split("\n")]))
   );
+  const [savedLines, setSavedLines] = useState<Record<string, string[]>>(
+    () => Object.fromEntries(Object.entries(FILES).map(([k, v]) => [k, v.split("\n")]))
+  );
   const [editLine, setEditLine] = useState<number | null>(null);
+  const [saveStatus, setSaveStatus] = useState("");
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ specs: true, "specs/001-login": true, steering: true });
   const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
     agent: "claude",
@@ -196,6 +200,11 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveActiveFile();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === "'") {
         e.preventDefault();
         setTermOpen((v) => !v);
@@ -203,7 +212,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [projectRoot, currentFile, lines]);
 
   useEffect(() => {
     if (!treeMenu) return;
@@ -300,7 +309,32 @@ export default function App() {
     }
   }, [enabled, project.agent, project.sdd, project.cx, mode]);
 
+  function isDirty(file: string) {
+    const current = lines[file];
+    if (!current) return false;
+    const saved = savedLines[file];
+    if (!saved) return true;
+    return current.join("\n") !== saved.join("\n");
+  }
+
+  async function saveActiveFile() {
+    if (!projectRoot || !currentFile) return;
+    const content = (lines[currentFile] || []).join("\n");
+    try {
+      await saveMarkdown(projectRoot, currentFile, content);
+      const saved = content.split("\n");
+      setSavedLines((prev) => ({ ...prev, [currentFile]: saved }));
+      setLines((prev) => ({ ...prev, [currentFile]: saved }));
+      setSaveStatus(`Salvo: ${currentFile}`);
+      setLoadError("");
+    } catch (e) {
+      setSaveStatus("");
+      setLoadError(String(e));
+    }
+  }
+
   function updateLine(file: string, index: number, value: string) {
+    setSaveStatus("");
     setLines((prev) => {
       const next = [...(prev[file] || [])];
       next[index] = value;
@@ -309,6 +343,7 @@ export default function App() {
   }
 
   function onEditorKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>, file: string, index: number) {
+    if (e.key === "Enter" || e.key === "Backspace") setSaveStatus("");
     const fileLines = lines[file] || [];
     if (e.key === "Enter") {
       e.preventDefault();
@@ -348,10 +383,13 @@ export default function App() {
   async function selectFile(path: string) {
     setCurrentFile(path);
     setEditLine(null);
+    setSaveStatus("");
     if (projectRoot) {
       try {
         const content = await readMarkdown(projectRoot, path);
-        setLines((prev) => ({ ...prev, [path]: content.split("\n") }));
+        const loaded = content.split("\n");
+        setLines((prev) => ({ ...prev, [path]: loaded }));
+        setSavedLines((prev) => ({ ...prev, [path]: loaded }));
       } catch (e) {
         setLoadError(String(e));
       }
@@ -405,6 +443,7 @@ export default function App() {
         const fileName = name.toLowerCase().endsWith(".md") ? name : `${name}.md`;
         const path = parent ? `${parent}/${fileName}` : fileName;
         await selectFile(path);
+        setEditLine(0);
       }
       setNewItem(null);
     } catch (e) {
@@ -538,7 +577,7 @@ export default function App() {
         )}
         <div className="resizer" onMouseDown={(e) => startResize("tree", e, 1)} />
         <section className="pn" id="ed" style={{ flex: 1 }}>
-          <div className="hd">{projectRoot ? currentFile.replace(/\//g, " / ") : "Nenhum projeto aberto"}</div>
+          <div className="hd">{projectRoot ? `${currentFile.replace(/\//g, " / ")}${isDirty(currentFile) ? " *" : ""}` : "Nenhum projeto aberto"}</div>
           <div id="doc">
             {!projectRoot && <p style={{ color: "var(--mu)", fontSize: 13 }}>Abra um projeto em Novo projeto para visualizar e editar arquivos Markdown.</p>}
             {projectRoot && fileLines.length === 0 && <p style={{ color: "var(--mu)", fontSize: 13 }}>Selecione um arquivo Markdown na árvore.</p>}
@@ -753,6 +792,8 @@ export default function App() {
     setRealDirs(info.dirs || []);
     setCurrentFile(info.files[0]?.path || "");
     setLines({});
+    setSavedLines({});
+    setSaveStatus("");
     hasConfigRef.current = !!info.config;
     let restored: Mode = "home";
     if (info.config) {
@@ -803,7 +844,9 @@ export default function App() {
       const restored = applyProject(info);
       if (info.files[0]) {
         const content = await readMarkdown(info.root, info.files[0].path);
-        setLines({ [info.files[0].path]: content.split("\n") });
+        const loaded = content.split("\n");
+        setLines({ [info.files[0].path]: loaded });
+        setSavedLines({ [info.files[0].path]: loaded });
       }
       setMode(restored);
     } catch (e) {
@@ -855,6 +898,8 @@ export default function App() {
     );
   }
 
+  const dirtyFiles = Object.keys(lines).filter((path) => isDirty(path));
+
   return (
     <div id="app">
       <div id="top">
@@ -894,6 +939,12 @@ export default function App() {
       <div id="st">
         <span>{project.sdd} · {project.cx}</span>
         <span>⑂ main</span>
+        <span
+          style={{ color: saveStatus ? "var(--ok)" : dirtyFiles.length ? "var(--wr)" : "var(--mu)" }}
+          title="Ctrl+S salva apenas o arquivo aberto no editor"
+        >
+          {saveStatus || (dirtyFiles.length ? `● ${dirtyFiles.length} não salvo(s) — Ctrl+S` : "Sem alterações pendentes")}
+        </span>
         <span style={{ flex: 1 }} />
         <button onClick={() => setTermOpen((v) => !v)}>{termOpen ? "Ocultar" : "Mostrar"} terminal (Ctrl+')</button>
       </div>
