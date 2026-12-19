@@ -147,3 +147,4 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Idioma dos templates:** português-BR (decisão 10.6 resolvida).
 - **Git:** backend usa o binário `git` do sistema via Rust (`git` CLI).
 - **Agentes:** CLI configurável por provedor (`claude`, `codex`, `opencode`). Comando ausente no PATH gera erro claro na sessão; sem chat próprio/API nesta etapa (decisão 10.3 resolvida para esta etapa).
+- **Agente por projeto:** o `.groundwork/config.json` guarda o agente principal e a tela ativa (`active_mode`). Ambos são salvos automaticamente ao trocar de agente/tela e restaurados ao abrir o projeto.

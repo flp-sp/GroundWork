@@ -36,6 +36,7 @@ const TREES: Record<Cx, string> = {
 };
 
 const AGENT_ORDER: AgentKey[] = ["claude", "codex", "opencode"];
+const RESTORABLE_MODES: Mode[] = ["home", "git", "settings", "claude", "codex", "opencode"];
 
 function escapeHtml(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -143,6 +144,7 @@ export default function App() {
     return { tree: 275, agent: 486, info: 270, git: 300, terminal: 317 };
   });
   const dragRef = useRef<{ key: keyof LayoutSizes; start: number; startSize: number; dir: number; axis: "x" | "y" } | null>(null);
+  const hasConfigRef = useRef(false);
 
   const [projectRoot, setProjectRoot] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("");
@@ -254,9 +256,12 @@ export default function App() {
   useEffect(() => {
     if (!enabled[project.agent]) {
       const first = AGENT_ORDER.find((a) => enabled[a]);
-      if (first) setProject((p) => ({ ...p, agent: first }));
+      if (first) {
+        setProject((p) => ({ ...p, agent: first }));
+        void persistConfig({ agent: first, sdd: project.sdd, cx: project.cx, mode });
+      }
     }
-  }, [enabled, project.agent]);
+  }, [enabled, project.agent, project.sdd, project.cx, mode]);
 
   function updateLine(file: string, index: number, value: string) {
     setLines((prev) => {
@@ -525,21 +530,27 @@ export default function App() {
     );
   }
 
-  async function persistConfig(next: { agent: AgentKey; sdd: string; cx: Cx }) {
-    if (!projectRoot) return;
+  async function persistConfig(next: { agent: AgentKey; sdd: string; cx: Cx; mode: Mode; name?: string }) {
+    if (!projectRoot || !hasConfigRef.current) return;
     setLoadError("");
     try {
       await saveProjectConfig(projectRoot, {
         version: 1,
-        name: projectName,
+        name: next.name ?? projectName,
         agent: next.agent,
         sdd: next.sdd,
         complexity: next.cx,
         language: "pt-BR",
+        active_mode: next.mode,
       });
     } catch (e) {
       setLoadError(String(e));
     }
+  }
+
+  function changeMode(next: Mode) {
+    setMode(next);
+    void persistConfig({ agent: project.agent, sdd: project.sdd, cx: project.cx, mode: next });
   }
 
   function renderSettings() {
@@ -572,13 +583,13 @@ export default function App() {
                 <label>Agente principal</label>
                 <div className="seg">
                   {enabledAgents.map((a) => (
-                    <button key={a} className={project.agent === a ? "on" : ""} onClick={() => { setProject((p) => ({ ...p, agent: a })); void persistConfig({ ...project, agent: a }); }}>{AGENTS[a].name}</button>
+                    <button key={a} className={project.agent === a ? "on" : ""} onClick={() => { setProject((p) => ({ ...p, agent: a })); void persistConfig({ ...project, agent: a, mode }); }}>{AGENTS[a].name}</button>
                   ))}
                 </div>
               </div>
               <div className="fd">
                 <label>Tipo de SDD</label>
-                <select value={project.sdd} onChange={(e) => { setProject((p) => ({ ...p, sdd: e.target.value })); void persistConfig({ ...project, sdd: e.target.value }); }}>
+                <select value={project.sdd} onChange={(e) => { setProject((p) => ({ ...p, sdd: e.target.value })); void persistConfig({ ...project, sdd: e.target.value, mode }); }}>
                   {["Spec Kit", "Kiro", "OpenSpec", "BMAD", "Groundwork"].map((x) => <option key={x}>{x}</option>)}
                 </select>
               </div>
@@ -586,7 +597,7 @@ export default function App() {
                 <label>Complexidade</label>
                 <div className="seg">
                   {(["Simples", "Médio", "Complexo"] as Cx[]).map((cx) => (
-                    <button key={cx} className={project.cx === cx ? "on" : ""} onClick={() => { setProject((p) => ({ ...p, cx })); void persistConfig({ ...project, cx }); }}>{cx}</button>
+                    <button key={cx} className={project.cx === cx ? "on" : ""} onClick={() => { setProject((p) => ({ ...p, cx })); void persistConfig({ ...project, cx, mode }); }}>{cx}</button>
                   ))}
                 </div>
               </div>
@@ -608,12 +619,14 @@ export default function App() {
     }
   }
 
-  function applyProject(info: ProjectInfo) {
+  function applyProject(info: ProjectInfo): Mode {
     setProjectRoot(info.root);
     setProjectName(info.name);
     setRealFiles(info.files);
     setCurrentFile(info.files[0]?.path || "");
     setLines({});
+    hasConfigRef.current = !!info.config;
+    let restored: Mode = "home";
     if (info.config) {
       const cx = (["Simples", "Médio", "Complexo"] as Cx[]).find((c) => c === info.config!.complexity);
       const agent = (["claude", "codex", "opencode"] as AgentKey[]).find((a) => a === info.config!.agent);
@@ -624,7 +637,15 @@ export default function App() {
       });
       if (agent) setEnabled((prev) => ({ ...prev, [agent]: true }));
       setWiz({ agent: agent || "claude", sdd: info.config.sdd, cx: cx || "Médio", name: info.config.name });
+      const saved = info.config.active_mode as Mode;
+      if (RESTORABLE_MODES.includes(saved)) {
+        restored = saved;
+        if (saved !== "home" && saved !== "git" && saved !== "settings") {
+          setEnabled((prev) => ({ ...prev, [saved]: true }));
+        }
+      }
     }
+    return restored;
   }
 
   async function submitNewProject() {
@@ -639,6 +660,7 @@ export default function App() {
       setProject({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx });
       setEnabled((prev) => ({ ...prev, [wiz.agent]: true }));
       setMode("home");
+      void persistConfig({ agent: wiz.agent, sdd: wiz.sdd, cx: wiz.cx, mode: "home", name: wiz.name });
     } catch (e) {
       setLoadError(String(e));
     }
@@ -650,12 +672,12 @@ export default function App() {
       const picked = await pickProjectRoot();
       if (!picked) return;
       const info = await openProject(picked);
-      applyProject(info);
+      const restored = applyProject(info);
       if (info.files[0]) {
         const content = await readMarkdown(info.root, info.files[0].path);
         setLines({ [info.files[0].path]: content.split("\n") });
       }
-      setMode("home");
+      setMode(restored);
     } catch (e) {
       setLoadError(String(e));
     }
@@ -710,19 +732,19 @@ export default function App() {
       <div id="top">
         Groundwork <span>— {projectRoot ? projectName : "nenhum projeto aberto"}</span>
         <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-          <button className="mini" onClick={() => setMode("wiz")}>Novo projeto</button>
+          <button className="mini" onClick={() => changeMode("wiz")}>Novo projeto</button>
           <button className="mini" onClick={() => void openExistingProject()}>Abrir projeto</button>
         </span>
       </div>
       <div id="row">
         <nav id="bar">
           {navItems.map((item) => (
-            <button key={item.key} className={mode === item.key ? "on" : ""} title={item.label} aria-label={item.label} onClick={() => setMode(item.key)}>
+            <button key={item.key} className={mode === item.key ? "on" : ""} title={item.label} aria-label={item.label} onClick={() => changeMode(item.key)}>
               {item.badge ? <b>{item.badge}</b> : item.icon}
             </button>
           ))}
           <div className="sp" />
-          <button className={mode === "settings" ? "on" : ""} title="Configurações" aria-label="Configurações" onClick={() => setMode("settings")}>⚙</button>
+          <button className={mode === "settings" ? "on" : ""} title="Configurações" aria-label="Configurações" onClick={() => changeMode("settings")}>⚙</button>
         </nav>
         <div id="work">
           <div id="main">

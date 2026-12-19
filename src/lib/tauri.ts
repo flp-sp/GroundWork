@@ -9,6 +9,7 @@ export type ProjectConfig = {
   sdd: string;
   complexity: string;
   language: string;
+  active_mode: string;
 };
 export type ProjectInfo = { root: string; name: string; files: MarkdownFile[]; config: ProjectConfig | null };
 

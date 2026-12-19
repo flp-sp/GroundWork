@@ -30,6 +30,8 @@ pub struct ProjectConfig {
     pub sdd: String,
     pub complexity: String,
     pub language: String,
+    #[serde(default)]
+    pub active_mode: String,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -165,6 +167,7 @@ fn create_project(
         sdd: sdd.to_string(),
         complexity: complexity.to_string(),
         language: "pt-BR".to_string(),
+        active_mode: "home".to_string(),
     };
     write_config(&target, &config)?;
 
