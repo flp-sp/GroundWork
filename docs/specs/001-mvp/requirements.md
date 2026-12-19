@@ -33,7 +33,7 @@ Entregar a base do app desktop Groundwork com as telas/modos do protótipo, foca
 - Salvamento é manual: `Ctrl+S` grava somente o arquivo aberto no editor (decisão em `AGENTS.md` §12).
 - Arquivo com alterações não salvas é indicado com `*` no cabeçalho e aviso na barra de status; após salvar, a barra confirma o arquivo salvo.
 - Ao trocar de arquivo, edições não salvas permanecem em memória por arquivo.
-- Arquivo criado pela árvore abre diretamente no modo de edição; clicar em qualquer parte da área do arquivo aberto ativa a edição (linha clicada ou, em área vazia, a última linha).
+- Arquivo criado pela árvore abre diretamente no modo de edição; clicar em qualquer parte da área do arquivo aberto abre o editor com o arquivo inteiro, com prévia Markdown atualizada ao vivo abaixo do campo.
 - No MVP, o alvo é reproduzir a experiência do protótipo (visual/fluxo). Detalhes de parsing/comportamentos avançados: pendente.
 
 ### R5 — Telas de agente

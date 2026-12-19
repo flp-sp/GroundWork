@@ -125,7 +125,7 @@ export default function App() {
   const [savedLines, setSavedLines] = useState<Record<string, string[]>>(
     () => Object.fromEntries(Object.entries(FILES).map(([k, v]) => [k, v.split("\n")]))
   );
-  const [editLine, setEditLine] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ specs: true, "specs/001-login": true, steering: true });
   const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
@@ -240,14 +240,14 @@ export default function App() {
   }, [treeMenu]);
 
   useEffect(() => {
-    if (editLine === null) return;
+    if (!editing) return;
     const onOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && !target.closest("#doc")) setEditLine(null);
+      if (target && !target.closest("#doc")) setEditing(false);
     };
     window.addEventListener("mousedown", onOutside);
     return () => window.removeEventListener("mousedown", onOutside);
-  }, [editLine]);
+  }, [editing]);
 
   useEffect(() => {
     currentFileRef.current = currentFile;
@@ -432,47 +432,9 @@ export default function App() {
     }
   }
 
-  function updateLine(file: string, index: number, value: string) {
+  function updateFile(file: string, value: string) {
     setSaveStatus("");
-    setLines((prev) => {
-      const next = [...(prev[file] || [])];
-      next[index] = value;
-      return { ...prev, [file]: next };
-    });
-  }
-
-  function onEditorKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>, file: string, index: number) {
-    if (e.key === "Enter" || e.key === "Backspace") setSaveStatus("");
-    const fileLines = lines[file] || [];
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const cur = fileLines[index] || "";
-      const m = cur.match(/^(- |\d+\. |> |- \[ \] |- \[x\] )/);
-      let prefix = "";
-      if (m && cur.length > m[0].length) {
-        const raw = m[0];
-        const num = raw.match(/^(\d+)\. /);
-        prefix = num ? `${Number(num[1]) + 1}. ` : raw.replace("[x]", "[ ]");
-      }
-      const next = [...fileLines];
-      next.splice(index + 1, 0, prefix);
-      setLines((prev) => ({ ...prev, [file]: next }));
-      setEditLine(index + 1);
-    } else if (e.key === "Backspace" && !(e.target as HTMLTextAreaElement).value && fileLines.length > 1) {
-      e.preventDefault();
-      const next = [...fileLines];
-      next.splice(index, 1);
-      setLines((prev) => ({ ...prev, [file]: next }));
-      setEditLine(Math.max(0, index - 1));
-    } else if (e.key === "ArrowUp" && index > 0) {
-      e.preventDefault();
-      setEditLine(index - 1);
-    } else if (e.key === "ArrowDown" && index < fileLines.length - 1) {
-      e.preventDefault();
-      setEditLine(index + 1);
-    } else if (e.key === "Escape") {
-      setEditLine(null);
-    }
+    setLines((prev) => ({ ...prev, [file]: value.split("\n") }));
   }
 
   const treePaths = projectRoot ? realFiles.map((f) => f.path) : [];
@@ -492,7 +454,7 @@ export default function App() {
 
   async function selectFile(path: string) {
     setCurrentFile(path);
-    setEditLine(null);
+    setEditing(false);
     setSaveStatus("");
     if (!projectRoot) return;
     if (savedLines[path] !== undefined || lines[path] !== undefined) return;
@@ -509,7 +471,7 @@ export default function App() {
       if (!active || !exists) {
         if (active) setSaveStatus("Arquivo removido fora do app");
         setCurrentFile("");
-        setEditLine(null);
+        setEditing(false);
         return;
       }
       if (changedPaths.length > 0 && !changedPaths.includes(active)) return;
@@ -576,7 +538,7 @@ export default function App() {
         const fileName = name.toLowerCase().endsWith(".md") ? name : `${name}.md`;
         const path = parent ? `${parent}/${fileName}` : fileName;
         await selectFile(path);
-        setEditLine(0);
+        setEditing(true);
       }
       setNewItem(null);
     } catch (e) {
@@ -664,6 +626,23 @@ export default function App() {
     );
   }
 
+  function renderBlocks(source: string[], interactive: boolean) {
+    return source.map((line, i) => {
+      const cls = blockClass(line);
+      const done = /^- \[x\]/.test(line);
+      return (
+        <div
+          key={i}
+          className={`blk ${cls} ${done ? "d" : ""}`.trim()}
+          data-m={marker(line)}
+          onClick={interactive ? () => setEditing(true) : undefined}
+        >
+          {renderLine(line)}
+        </div>
+      );
+    });
+  }
+
   function renderHome() {
     const fileLines = lines[currentFile] || [];
     return (
@@ -716,49 +695,49 @@ export default function App() {
         )}
         <div className="resizer" onMouseDown={(e) => startResize("tree", e, 1)} />
         <section className="pn" id="ed" style={{ flex: 1 }}>
-          <div className="hd">{projectRoot ? `${currentFile.replace(/\//g, " / ")}${isDirty(currentFile) ? " *" : ""}` : "Nenhum projeto aberto"}</div>
+          <div className="hd">
+            {projectRoot ? `${currentFile.replace(/\//g, " / ")}${isDirty(currentFile) ? " *" : ""}` : "Nenhum projeto aberto"}
+            {projectRoot && currentFile && editing && (
+              <span className="r"><button className="mini" onClick={() => setEditing(false)}>Concluir</button></span>
+            )}
+          </div>
           <div
             id="doc"
-            onClick={(e) => {
+            onClick={() => {
               if (!projectRoot || !currentFile) return;
               if (lines[currentFile] === undefined && savedLines[currentFile] === undefined) {
-                void selectFile(currentFile).then(() => setEditLine(0));
+                void selectFile(currentFile).then(() => setEditing(true));
                 return;
               }
               if (fileLines.length === 0) return;
-              const target = e.target as HTMLElement;
-              const block = target.closest<HTMLElement>("[data-line]");
-              const index = block ? Number(block.dataset.line) : fileLines.length - 1;
-              if (!Number.isNaN(index) && editLine !== index) setEditLine(index);
+              setEditing(true);
             }}
           >
             {!projectRoot && <p style={{ color: "var(--mu)", fontSize: 13 }}>Abra um projeto em Novo projeto para visualizar e editar arquivos Markdown.</p>}
-            {projectRoot && fileLines.length === 0 && <p style={{ color: "var(--mu)", fontSize: 13 }}>Selecione um arquivo Markdown na árvore.</p>}
-            {projectRoot && fileLines.map((line, i) => {
-              const cls = blockClass(line);
-              const done = /^- \[x\]/.test(line);
-              return (
-                <div
-                  key={i}
-                  className={`blk ${cls} ${done ? "d" : ""}`.trim()}
-                  data-m={marker(line)}
-                  data-line={i}
-                >
-                  {editLine === i ? (
-                    <textarea
-                      rows={1}
-                      value={line}
-                      autoFocus
-                      onFocus={(e) => { e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; e.target.setSelectionRange(e.target.value.length, e.target.value.length); }}
-                      onChange={(e) => { updateLine(currentFile, i, e.target.value); e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; }}
-                      onKeyDown={(e) => onEditorKeyDown(e, currentFile, i)}
-                    />
-                  ) : (
-                    renderLine(line)
-                  )}
-                </div>
-              );
-            })}
+            {projectRoot && !currentFile && <p style={{ color: "var(--mu)", fontSize: 13 }}>Selecione um arquivo Markdown na árvore.</p>}
+            {projectRoot && currentFile && fileLines.length === 0 && <p style={{ color: "var(--mu)", fontSize: 13 }}>Carregando arquivo...</p>}
+            {projectRoot && currentFile && fileLines.length > 0 && (
+              editing ? (
+                <>
+                  <textarea
+                    className="doc-edit"
+                    value={fileLines.join("\n")}
+                    autoFocus
+                    spellCheck={false}
+                    aria-label="Editar arquivo Markdown"
+                    onChange={(e) => updateFile(currentFile, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setEditing(false);
+                      }
+                    }}
+                  />
+                  <div className="doc-preview-label">Prévia ao vivo</div>
+                  <div className="doc-preview">{renderBlocks(fileLines, false)}</div>
+                </>
+              ) : renderBlocks(fileLines, true)
+            )}
           </div>
         </section>
         <div className="resizer" onMouseDown={(e) => startResize("agent", e, -1)} />
@@ -953,7 +932,7 @@ export default function App() {
     setCurrentFile(info.files[0]?.path || "");
     setLines({});
     setSavedLines({});
-    setEditLine(null);
+    setEditing(false);
     setSaveStatus("");
     if (info.files[0]) void loadFile(info.root, info.files[0].path);
     hasConfigRef.current = !!info.config;

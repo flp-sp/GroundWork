@@ -156,7 +156,7 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Salvamento manual:** `Ctrl+S` salva **somente o arquivo aberto no editor**, gravando o conteúdo atual via backend. Não há autosave nesta etapa.
 - **Indicador de alterações:** arquivo com alterações não salvas recebe `*` no cabeçalho do editor; a barra de status mostra a quantidade de arquivos não salvos e, após o salvamento, a mensagem `Salvo: <arquivo>`.
 - **Troca de arquivo:** edições não salvas são mantidas em memória por arquivo; voltar ao arquivo recupera essas edições.
-- **Arquivo novo:** ao ser criado, já abre com o campo de edição ativo na linha vazia.
-- **Edição pela área do arquivo:** clicar em qualquer lugar da área do arquivo aberto ativa a edição. Clique sobre uma linha edita aquela linha; clique em área vazia edita a última linha.
+- **Arquivo novo:** ao ser criado, já abre com o campo de edição do arquivo inteiro ativo e vazio.
+- **Edição pela área do arquivo:** clicar em qualquer lugar da área do arquivo aberto abre o editor com o arquivo inteiro (não apenas a linha clicada). A prévia Markdown é atualizada ao vivo abaixo do campo; `Esc`, "Concluir" ou clique fora da área encerram a edição.
 - **Mudanças externas:** backend observa a raiz do projeto com `notify` e emite evento para o frontend recarregar a árvore automaticamente. Se o arquivo aberto estiver limpo, seu conteúdo é recarregado do disco; se houver alterações não salvas, o buffer local é preservado e a barra de status avisa conflito. Arquivo removido fora do app limpa a seleção.
 - **Troca de projeto/agente:** ao mudar a raiz do projeto, o terminal comum é reiniciado com o diretório da nova raiz; ao mudar apenas o agente principal, as sessões PTY de agente são encerradas e recriadas com o CLI correto e o terminal comum permanece.

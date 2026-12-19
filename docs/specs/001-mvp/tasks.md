@@ -22,7 +22,7 @@
 - [ ] Implementar árvore de arquivos Markdown (leitura do projeto aberto).
 - [x] Criar pastas e arquivos Markdown pela árvore (menu de botão direito, nome inline).
 - [x] Atualizar a árvore automaticamente quando o sistema de arquivos muda fora do app.
-- [x] Preservar edições não salvas ao trocar de arquivo e ativar edição em qualquer clique na área do arquivo (área vazia edita a última linha).
+- [x] Preservar edições não salvas ao trocar de arquivo e abrir o arquivo inteiro para edição em qualquer clique na área do documento, com prévia ao vivo.
 - [ ] Implementar editor Markdown com live preview (abordagem/lib a definir).
 - [x] Salvar manualmente o arquivo aberto com `Ctrl+S` e indicar alterações pendentes.
 - [x] Mostrar "Selecione ou crie um projeto" no painel do agente principal enquanto não há projeto.
