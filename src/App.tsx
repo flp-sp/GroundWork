@@ -209,7 +209,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!projectRoot) return;
     const wanted: { key: string; label: string; provider?: AgentKey }[] = [];
     if (termOpen) wanted.push({ key: "term", label: "terminal" });
     if (mode === "home") wanted.push({ key: "home", label: "agent", provider: project.agent });
@@ -267,7 +266,7 @@ export default function App() {
     const id = sessions[key];
     setAgentInputs((prev) => ({ ...prev, [key]: "" }));
     if (!id) {
-      setSessionErrors((prev) => ({ ...prev, [key]: "Sessão não iniciada." }));
+      setSessionErrors((prev) => prev[key] ? prev : { ...prev, [key]: "Sessão não iniciada." });
       return;
     }
     try {
@@ -282,7 +281,7 @@ export default function App() {
     const id = sessions.term;
     setTermInput("");
     if (!id) {
-      setSessionErrors((prev) => ({ ...prev, term: "Terminal não iniciado." }));
+      setSessionErrors((prev) => prev.term ? prev : { ...prev, term: "Terminal não iniciado." });
       return;
     }
     try {
