@@ -53,11 +53,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .blk.tk.d i { background: var(--ok); border-color: var(--ok); }
 .blk.tk.d span { text-decoration: line-through; color: var(--mu); }
 .blk code { background: #2a2a20; padding: 1px 5px; border-radius: 4px; font: 13px monospace; }
-.blk textarea { width: 100%; min-height: 28px; background: #12120c; border: 1px solid var(--ac); border-radius: 4px; padding: 4px 8px; font: 14px/1.6 monospace; resize: none; outline: 0; overflow: hidden; }
-.doc-edit { width: 100%; min-height: 260px; height: 48vh; background: #12120c; border: 1px solid var(--ac); border-radius: 6px; padding: 12px 14px; font: 14px/1.6 monospace; resize: vertical; outline: 0; }
-.doc-preview-label { margin-top: 16px; color: var(--mu); font-size: 11.5px; }
-.doc-preview { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--ln2); }
-.doc-preview .blk:hover { background: none; }
+.blk textarea, .blk-edit { display: block; width: 100%; min-height: 28px; background: #12120c; border: 1px solid var(--ac); border-radius: 4px; padding: 4px 8px; font: 14px/1.6 monospace; resize: none; outline: 0; overflow: hidden; }
+.blk-edit { height: 28px; }
+.blk.editing { cursor: default; background: #1f1e16; }
 #agp { width: 340px; flex: none; }
 .agent-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; color: var(--mu); font-size: 13px; text-align: center; }
 .log { flex: 1; overflow: auto; padding: 12px 16px; font: 13px/1.55 monospace; color: #cfccc2; }

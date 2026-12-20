@@ -125,7 +125,7 @@ export default function App() {
   const [savedLines, setSavedLines] = useState<Record<string, string[]>>(
     () => Object.fromEntries(Object.entries(FILES).map(([k, v]) => [k, v.split("\n")]))
   );
-  const [editing, setEditing] = useState(false);
+  const [editingLine, setEditingLine] = useState<number | null>(null);
   const [saveStatus, setSaveStatus] = useState("");
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ specs: true, "specs/001-login": true, steering: true });
   const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
@@ -159,6 +159,7 @@ export default function App() {
   const sessionRootRef = useRef<string | null>(null);
   const agentIdentityRef = useRef("");
   const treeRefreshTimerRef = useRef<number | null>(null);
+  const pendingCaretRef = useRef<number | null>(null);
   const currentFileRef = useRef(currentFile);
   const linesRef = useRef(lines);
   const savedLinesRef = useRef(savedLines);
@@ -240,14 +241,14 @@ export default function App() {
   }, [treeMenu]);
 
   useEffect(() => {
-    if (!editing) return;
+    if (editingLine === null) return;
     const onOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && !target.closest("#doc")) setEditing(false);
+      if (target && !target.closest("#doc")) setEditingLine(null);
     };
     window.addEventListener("mousedown", onOutside);
     return () => window.removeEventListener("mousedown", onOutside);
-  }, [editing]);
+  }, [editingLine]);
 
   useEffect(() => {
     currentFileRef.current = currentFile;
@@ -432,9 +433,41 @@ export default function App() {
     }
   }
 
-  function updateFile(file: string, value: string) {
+  function updateLine(file: string, index: number, value: string) {
     setSaveStatus("");
-    setLines((prev) => ({ ...prev, [file]: value.split("\n") }));
+    setLines((prev) => {
+      const next = [...(prev[file] || [])];
+      next[index] = value;
+      return { ...prev, [file]: next };
+    });
+  }
+
+  function splitLine(file: string, index: number, caret: number) {
+    const current = lines[file] || [];
+    const value = current[index] || "";
+    const before = value.slice(0, caret);
+    const after = value.slice(caret);
+    setSaveStatus("");
+    setLines((prev) => {
+      const next = [...(prev[file] || [])];
+      next.splice(index, 1, before, after);
+      return { ...prev, [file]: next };
+    });
+    setEditingLine(index + 1);
+  }
+
+  function mergeLineUp(file: string, index: number) {
+    if (index <= 0) return;
+    const current = lines[file] || [];
+    const caret = (current[index - 1] || "").length;
+    setSaveStatus("");
+    setLines((prev) => {
+      const next = [...(prev[file] || [])];
+      next.splice(index - 1, 2, (next[index - 1] || "") + (next[index] || ""));
+      return { ...prev, [file]: next };
+    });
+    setEditingLine(index - 1);
+    pendingCaretRef.current = caret;
   }
 
   const treePaths = projectRoot ? realFiles.map((f) => f.path) : [];
@@ -454,7 +487,7 @@ export default function App() {
 
   async function selectFile(path: string) {
     setCurrentFile(path);
-    setEditing(false);
+    setEditingLine(null);
     setSaveStatus("");
     if (!projectRoot) return;
     if (savedLines[path] !== undefined || lines[path] !== undefined) return;
@@ -471,7 +504,7 @@ export default function App() {
       if (!active || !exists) {
         if (active) setSaveStatus("Arquivo removido fora do app");
         setCurrentFile("");
-        setEditing(false);
+        setEditingLine(null);
         return;
       }
       if (changedPaths.length > 0 && !changedPaths.includes(active)) return;
@@ -538,7 +571,7 @@ export default function App() {
         const fileName = name.toLowerCase().endsWith(".md") ? name : `${name}.md`;
         const path = parent ? `${parent}/${fileName}` : fileName;
         await selectFile(path);
-        setEditing(true);
+        setEditingLine(0);
       }
       setNewItem(null);
     } catch (e) {
@@ -601,43 +634,82 @@ export default function App() {
     );
   }
 
-  function infoPanel(agent: AgentKey) {
+  function infoPanel(agent: AgentKey, sessionId?: string, sessionError?: string) {
+    const sessionLabel = sessionError ? "erro" : sessionId ? sessionId.slice(0, 8) : "não iniciada";
     return (
       <aside className="pn" id="inf" style={{ width: sizes.info }}>
         <h4>Tokens</h4>
-        <div className="meter"><i style={{ width: "38%" }} /></div>
-        <div className="kv"><span>Contexto</span><span>76k / 200k</span></div>
-        <div className="kv"><span>Entrada</span><span>61.200</span></div>
-        <div className="kv"><span>Saída</span><span>14.800</span></div>
+        <div className="meter"><i style={{ width: "0%" }} /></div>
+        <div className="kv"><span>Status</span><span>Não disponível</span></div>
+        <p style={{ color: "var(--mu)", fontSize: 11.5, marginTop: 4 }}>A CLI do agente não expõe contagem de tokens/contexto.</p>
         <h4>Info</h4>
         <div className="kv"><span>Agente</span><span>{AGENTS[agent].name}</span></div>
-        <div className="kv"><span>Modelo</span><span>—</span></div>
-        <div className="kv"><span>Pasta</span><span>~/projeto</span></div>
-        <div className="kv"><span>Sessão</span><span>a41f</span></div>
+        <div className="kv"><span>Modelo</span><span>Não disponível</span></div>
+        <div className="kv"><span>Pasta</span><span style={{ textAlign: "right", wordBreak: "break-all" }}>{projectRoot || "—"}</span></div>
+        <div className="kv"><span>Sessão</span><span title={sessionId || sessionError || ""}>{sessionLabel}</span></div>
+        {sessionError && <p style={{ color: "#e08a8a", fontSize: 11.5, marginTop: 6, wordBreak: "break-word" }}>{sessionError}</p>}
         <h4>MCPs</h4>
-        {["filesystem", "github", "postgres"].map((m, i) => (
-          <div className="tg" key={m}>
-            <span>{m}</span>
-            <button className={`sw ${i < 2 ? "on" : ""}`} aria-label={m} onClick={(e) => e.currentTarget.classList.toggle("on")} />
-          </div>
-        ))}
-        <p style={{ color: "var(--mu)", fontSize: 11.5, marginTop: 12 }}>Valores de exemplo. Os reais dependem do que cada agente expõe.</p>
+        <p style={{ color: "var(--mu)", fontSize: 12.5 }}>Não disponível (depende do agente).</p>
+        <p style={{ color: "var(--mu)", fontSize: 11.5, marginTop: 12 }}>Somente dados reais são exibidos. Tokens, modelo e MCPs dependem do que a CLI do agente expõe.</p>
       </aside>
     );
   }
 
-  function renderBlocks(source: string[], interactive: boolean) {
+  function autoSizeTextarea(el: HTMLTextAreaElement | null) {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }
+
+  function renderLineEditor(file: string, index: number, value: string) {
+    const caret = pendingCaretRef.current;
+    return (
+      <textarea
+        className="blk-edit"
+        value={value}
+        autoFocus
+        spellCheck={false}
+        aria-label={`Editar linha ${index + 1}`}
+        ref={(el) => {
+          if (!el) return;
+          autoSizeTextarea(el);
+          if (caret !== null) {
+            el.setSelectionRange(caret, caret);
+            pendingCaretRef.current = null;
+          }
+        }}
+        onChange={(e) => {
+          updateLine(file, index, e.target.value);
+          autoSizeTextarea(e.currentTarget);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            setEditingLine(null);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            splitLine(file, index, e.currentTarget.selectionStart);
+          } else if (e.key === "Backspace" && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
+            e.preventDefault();
+            mergeLineUp(file, index);
+          }
+        }}
+      />
+    );
+  }
+
+  function renderBlocks(source: string[], file: string, interactive: boolean, editingIndex: number | null = null) {
     return source.map((line, i) => {
       const cls = blockClass(line);
       const done = /^- \[x\]/.test(line);
       return (
         <div
           key={i}
-          className={`blk ${cls} ${done ? "d" : ""}`.trim()}
+          className={`blk ${cls} ${done ? "d" : ""} ${editingIndex === i ? "editing" : ""}`.trim()}
           data-m={marker(line)}
-          onClick={interactive ? () => setEditing(true) : undefined}
+          onClick={interactive ? () => setEditingLine(i) : undefined}
         >
-          {renderLine(line)}
+          {interactive && editingIndex === i ? renderLineEditor(file, i, line) : renderLine(line)}
         </div>
       );
     });
@@ -697,46 +769,16 @@ export default function App() {
         <section className="pn" id="ed" style={{ flex: 1 }}>
           <div className="hd">
             {projectRoot ? `${currentFile.replace(/\//g, " / ")}${isDirty(currentFile) ? " *" : ""}` : "Nenhum projeto aberto"}
-            {projectRoot && currentFile && editing && (
-              <span className="r"><button className="mini" onClick={() => setEditing(false)}>Concluir</button></span>
+            {projectRoot && currentFile && editingLine !== null && (
+              <span className="r"><button className="mini" onClick={() => setEditingLine(null)}>Concluir</button></span>
             )}
           </div>
-          <div
-            id="doc"
-            onClick={() => {
-              if (!projectRoot || !currentFile) return;
-              if (lines[currentFile] === undefined && savedLines[currentFile] === undefined) {
-                void selectFile(currentFile).then(() => setEditing(true));
-                return;
-              }
-              if (fileLines.length === 0) return;
-              setEditing(true);
-            }}
-          >
+          <div id="doc">
             {!projectRoot && <p style={{ color: "var(--mu)", fontSize: 13 }}>Abra um projeto em Novo projeto para visualizar e editar arquivos Markdown.</p>}
             {projectRoot && !currentFile && <p style={{ color: "var(--mu)", fontSize: 13 }}>Selecione um arquivo Markdown na árvore.</p>}
             {projectRoot && currentFile && fileLines.length === 0 && <p style={{ color: "var(--mu)", fontSize: 13 }}>Carregando arquivo...</p>}
             {projectRoot && currentFile && fileLines.length > 0 && (
-              editing ? (
-                <>
-                  <textarea
-                    className="doc-edit"
-                    value={fileLines.join("\n")}
-                    autoFocus
-                    spellCheck={false}
-                    aria-label="Editar arquivo Markdown"
-                    onChange={(e) => updateFile(currentFile, e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        setEditing(false);
-                      }
-                    }}
-                  />
-                  <div className="doc-preview-label">Prévia ao vivo</div>
-                  <div className="doc-preview">{renderBlocks(fileLines, false)}</div>
-                </>
-              ) : renderBlocks(fileLines, true)
+              renderBlocks(fileLines, currentFile, true, editingLine)
             )}
           </div>
         </section>
@@ -777,7 +819,7 @@ export default function App() {
     return (
       <>
         {agentPane("a", agent, <span className="r"><button className="mini" onClick={() => setSplit(true)}>Dividir</button></span>)}
-        {projectRoot && infoPanel(agent)}
+        {projectRoot && infoPanel(agent, sessions["a"], sessionErrors["a"])}
       </>
     );
   }
@@ -932,7 +974,7 @@ export default function App() {
     setCurrentFile(info.files[0]?.path || "");
     setLines({});
     setSavedLines({});
-    setEditing(false);
+    setEditingLine(null);
     setSaveStatus("");
     if (info.files[0]) void loadFile(info.root, info.files[0].path);
     hasConfigRef.current = !!info.config;
