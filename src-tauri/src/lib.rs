@@ -339,16 +339,41 @@ fn create_tree_item(root: &str, parent: &str, name: &str, kind: &str) -> Result<
     project_info(root_path)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct GitChange {
     pub status: String,
     pub path: String,
+    pub old_path: Option<String>,
+    pub staged: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct GitStatus {
     pub branch: String,
-    pub changes: Vec<GitChange>,
+    pub staged: Vec<GitChange>,
+    pub unstaged: Vec<GitChange>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GitRemote {
+    pub name: String,
+    pub fetch: String,
+    pub push: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GitBranches {
+    pub current: String,
+    pub local: Vec<String>,
+    pub remote: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GitLogEntry {
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    pub date: String,
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -359,9 +384,36 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
         .map_err(|e| format!("failed to run git: {}", e))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() { "git command failed".into() } else { stderr });
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let msg = if !stderr.is_empty() { stderr } else if !stdout.is_empty() { stdout } else { "git command failed".into() };
+        return Err(msg);
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn parse_porcelain_path(raw: &str) -> (String, Option<String>) {
+    if let Some((old, newp)) = raw.split_once(" -> ") {
+        (newp.trim().to_string(), Some(old.trim().to_string()))
+    } else {
+        (raw.trim().to_string(), None)
+    }
+}
+
+#[command]
+fn git_is_repo(root: &str) -> Result<bool, String> {
+    let root_path = canonical_root(root)?;
+    let output = std::process::Command::new("git")
+        .current_dir(&root_path)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .map_err(|e| format!("failed to run git: {}", e))?;
+    Ok(output.status.success())
+}
+
+#[command]
+fn git_init(root: &str) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    run_git(&root_path, &["init"]).map(|s| s.trim().to_string())
 }
 
 #[command]
@@ -369,7 +421,8 @@ fn git_status(root: &str) -> Result<GitStatus, String> {
     let root_path = canonical_root(root)?;
     let raw = run_git(&root_path, &["status", "--porcelain=v1", "--branch"])?;
     let mut branch = String::new();
-    let mut changes = Vec::new();
+    let mut staged = Vec::new();
+    let mut unstaged = Vec::new();
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
             branch = rest.split("...").next().unwrap_or(rest).trim().to_string();
@@ -378,24 +431,135 @@ fn git_status(root: &str) -> Result<GitStatus, String> {
         if line.len() < 4 {
             continue;
         }
-        let status = line[..2].trim().to_string();
-        let path = line[3..].split(" -> ").last().unwrap_or(&line[3..]).trim().to_string();
-        changes.push(GitChange { status, path });
+        let chars: Vec<char> = line.chars().collect();
+        let x = chars.get(0).copied().unwrap_or(' ');
+        let y = chars.get(1).copied().unwrap_or(' ');
+        let raw_path = line[3..].to_string();
+        let (path, old_path) = parse_porcelain_path(&raw_path);
+
+        if x == '?' && y == '?' {
+            unstaged.push(GitChange { status: "??".into(), path, old_path, staged: false });
+            continue;
+        }
+        if x != ' ' {
+            staged.push(GitChange { status: x.to_string(), path: path.clone(), old_path: old_path.clone(), staged: true });
+        }
+        if y != ' ' {
+            unstaged.push(GitChange { status: y.to_string(), path, old_path, staged: false });
+        }
     }
-    Ok(GitStatus { branch, changes })
+    Ok(GitStatus { branch, staged, unstaged })
+}
+
+fn run_git_allow(root: &Path, args: &[&str], allowed_exit: &[i32]) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to run git: {}", e))?;
+    let code = output.status.code().unwrap_or(-1);
+    if output.status.success() || allowed_exit.contains(&code) {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let msg = if !stderr.is_empty() { stderr } else if !stdout.is_empty() { stdout } else { "git command failed".into() };
+    Err(msg)
 }
 
 #[command]
-fn git_diff(root: &str, path: Option<String>) -> Result<String, String> {
+fn git_diff(root: &str, path: Option<String>, staged: Option<bool>) -> Result<String, String> {
     let root_path = canonical_root(root)?;
-    match path {
-        Some(p) => {
-            let rel = safe_file_path(&root_path, &p)?;
-            let rel_str = rel.strip_prefix(&root_path).map_err(|_| "invalid path".to_string())?;
-            let arg = rel_str.to_string_lossy().into_owned();
-            run_git(&root_path, &["diff", "HEAD", "--", &arg])
+    let is_staged = staged.unwrap_or(false);
+    let has_head = std::process::Command::new("git")
+        .current_dir(&root_path)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    let rel_path = if let Some(p) = path.as_deref() {
+        if p.contains("..") || Path::new(p).is_absolute() {
+            return Err("invalid path".into());
         }
-        None => run_git(&root_path, &["diff", "HEAD"]),
+        Some(p.to_string())
+    } else {
+        None
+    };
+
+    // Untracked file: show full content as an add-style diff.
+    if let Some(ref p) = rel_path {
+        if !is_staged {
+            let ls = std::process::Command::new("git")
+                .current_dir(&root_path)
+                .args(["ls-files", "--error-unmatch", "--", p])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            let full = root_path.join(p);
+            if !ls && full.exists() {
+                // no-index returns exit 1 when files differ
+                let empty = if cfg!(windows) { "NUL" } else { "/dev/null" };
+                return run_git_allow(&root_path, &["diff", "--no-index", "--", empty, p], &[1]);
+            }
+        }
+    }
+
+    let mut args: Vec<String> = vec!["diff".into()];
+    if is_staged {
+        args.push("--cached".into());
+    }
+    if !has_head && !is_staged {
+        // fresh repo, unstaged tracked diff not meaningful; plain diff is ok
+    }
+    if let Some(p) = rel_path {
+        args.push("--".into());
+        args.push(p);
+    }
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run_git(&root_path, &arg_refs)
+}
+
+#[command]
+fn git_add(root: &str, paths: Vec<String>, all: Option<bool>) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    if all.unwrap_or(false) {
+        return run_git(&root_path, &["add", "-A"]).map(|s| s.trim().to_string());
+    }
+    if paths.is_empty() {
+        return Err("no paths to add".into());
+    }
+    for p in &paths {
+        if p.contains("..") || Path::new(p).is_absolute() {
+            return Err("invalid path".into());
+        }
+    }
+    let mut args: Vec<&str> = vec!["add", "--"];
+    for p in &paths { args.push(p.as_str()); }
+    run_git(&root_path, &args).map(|s| s.trim().to_string())
+}
+
+#[command]
+fn git_unstage(root: &str, paths: Vec<String>) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    if paths.is_empty() {
+        return Err("no paths to unstage".into());
+    }
+    for p in &paths {
+        if p.contains("..") || Path::new(p).is_absolute() {
+            return Err("invalid path".into());
+        }
+    }
+    // Prefer restore --staged; fallback for older git / no-head cases
+    let mut args: Vec<&str> = vec!["restore", "--staged", "--"];
+    for p in &paths { args.push(p.as_str()); }
+    match run_git(&root_path, &args) {
+        Ok(s) => Ok(s.trim().to_string()),
+        Err(_) => {
+            let mut args2: Vec<&str> = vec!["reset", "HEAD", "--"];
+            for p in &paths { args2.push(p.as_str()); }
+            run_git(&root_path, &args2).map(|s| s.trim().to_string())
+        }
     }
 }
 
@@ -405,7 +569,162 @@ fn git_commit(root: &str, message: &str) -> Result<String, String> {
     if message.trim().is_empty() {
         return Err("commit message cannot be empty".into());
     }
-    run_git(&root_path, &["commit", "-am", message])
+    run_git(&root_path, &["commit", "-m", message]).map(|s| s.trim().to_string())
+}
+
+#[command]
+fn git_remotes(root: &str) -> Result<Vec<GitRemote>, String> {
+    let root_path = canonical_root(root)?;
+    let raw = run_git(&root_path, &["remote", "-v"])?;
+    let mut map: HashMap<String, GitRemote> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        // name\turl (fetch|push)
+        let Some((name, rest)) = line.split_once('\t') else { continue; };
+        let name = name.trim().to_string();
+        let (url, kind) = if let Some(u) = rest.strip_suffix(" (fetch)") {
+            (u.trim().to_string(), "fetch")
+        } else if let Some(u) = rest.strip_suffix(" (push)") {
+            (u.trim().to_string(), "push")
+        } else {
+            (rest.trim().to_string(), "")
+        };
+        if !map.contains_key(&name) {
+            order.push(name.clone());
+            map.insert(name.clone(), GitRemote { name: name.clone(), fetch: String::new(), push: String::new() });
+        }
+        if let Some(entry) = map.get_mut(&name) {
+            if kind == "fetch" || entry.fetch.is_empty() { if kind == "fetch" || kind == "" { entry.fetch = url.clone(); } }
+            if kind == "push" || entry.push.is_empty() { if kind == "push" || kind == "" { entry.push = url.clone(); } }
+        }
+    }
+    Ok(order.into_iter().filter_map(|n| map.remove(&n)).collect())
+}
+
+#[command]
+fn git_remote_add(root: &str, name: &str, url: &str) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    let name = name.trim();
+    let url = url.trim();
+    if name.is_empty() || url.is_empty() {
+        return Err("remote name and url are required".into());
+    }
+    run_git(&root_path, &["remote", "add", name, url]).map(|s| s.trim().to_string())
+}
+
+#[command]
+fn git_remote_remove(root: &str, name: &str) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    let name = name.trim();
+    if name.is_empty() { return Err("remote name is required".into()); }
+    run_git(&root_path, &["remote", "remove", name]).map(|s| s.trim().to_string())
+}
+
+#[command]
+fn git_fetch(root: &str, remote: &str) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    let remote = remote.trim();
+    if remote.is_empty() { return Err("remote is required".into()); }
+    run_git(&root_path, &["fetch", remote]).map(|s| s.trim().to_string())
+}
+
+#[command]
+fn git_pull(root: &str, remote: &str, branch: &str) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    let remote = remote.trim();
+    let branch = branch.trim();
+    if remote.is_empty() { return Err("remote is required".into()); }
+    if branch.is_empty() {
+        return run_git(&root_path, &["pull", remote]).map(|s| s.trim().to_string());
+    }
+    run_git(&root_path, &["pull", remote, branch]).map(|s| s.trim().to_string())
+}
+
+#[command]
+fn git_push(root: &str, remote: &str, branch: &str, set_upstream: Option<bool>) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    let remote = remote.trim();
+    let branch = branch.trim();
+    if remote.is_empty() { return Err("remote is required".into()); }
+    let mut args: Vec<&str> = vec!["push"];
+    if set_upstream.unwrap_or(false) { args.push("-u"); }
+    args.push(remote);
+    if !branch.is_empty() { args.push(branch); }
+    run_git(&root_path, &args).map(|s| s.trim().to_string())
+}
+
+#[command]
+fn git_branches(root: &str) -> Result<GitBranches, String> {
+    let root_path = canonical_root(root)?;
+    let raw = run_git(&root_path, &["branch", "--list", "-a", "--format=%(refname:short)%00%(HEAD)"])?;
+    let mut current = String::new();
+    let mut local: Vec<String> = Vec::new();
+    let mut remote: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        if line.trim().is_empty() { continue; }
+        let mut parts = line.splitn(2, '\0');
+        let name = parts.next().unwrap_or("").trim().to_string();
+        let head = parts.next().unwrap_or("").trim();
+        if name.is_empty() || name.ends_with("/HEAD") { continue; }
+        if head == "*" { current = name.clone(); }
+        if name.starts_with("remotes/") {
+            let short = name.trim_start_matches("remotes/").to_string();
+            if !remote.contains(&short) { remote.push(short); }
+        } else if !local.contains(&name) {
+            local.push(name.clone());
+        }
+    }
+    if current.is_empty() {
+        // fallback
+        let head = run_git(&root_path, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+        current = head.trim().to_string();
+    }
+    Ok(GitBranches { current, local, remote })
+}
+
+#[command]
+fn git_checkout(root: &str, name: &str, create: Option<bool>) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    let name = name.trim();
+    if name.is_empty() { return Err("branch name is required".into()); }
+    if create.unwrap_or(false) {
+        run_git(&root_path, &["checkout", "-b", name]).map(|s| s.trim().to_string())
+    } else {
+        run_git(&root_path, &["checkout", name]).map(|s| s.trim().to_string())
+    }
+}
+
+#[command]
+fn git_log(root: &str, limit: Option<u32>) -> Result<Vec<GitLogEntry>, String> {
+    let root_path = canonical_root(root)?;
+    let lim = limit.unwrap_or(10).max(1).min(100);
+    let lim_s = lim.to_string();
+    // Use a delimiter unlikely to appear
+    let fmt = "%H%x1f%s%x1f%an%x1f%ad";
+    let raw = run_git(&root_path, &["log", "-n", &lim_s, &format!("--pretty=format:{}", fmt), "--date=short"]);
+    let raw = match raw {
+        Ok(s) => s,
+        Err(e) => {
+            // no commits yet
+            if e.to_lowercase().contains("does not have any commits") || e.to_lowercase().contains("unknown revision") || e.to_lowercase().contains("ambiguous argument 'head'") {
+                return Ok(Vec::new());
+            }
+            return Err(e);
+        }
+    };
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        if line.trim().is_empty() { continue; }
+        let parts: Vec<&str> = line.split('\x1f').collect();
+        if parts.len() < 4 { continue; }
+        out.push(GitLogEntry {
+            hash: parts[0].to_string(),
+            subject: parts[1].to_string(),
+            author: parts[2].to_string(),
+            date: parts[3].to_string(),
+        });
+    }
+    Ok(out)
 }
 
 #[command]
@@ -569,7 +888,39 @@ pub fn run() {
         .manage(ProjectWatchManager::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_project, create_project, project_tree, watch_project, read_markdown, save_markdown, create_tree_item, read_project_config, save_project_config, git_status, git_diff, git_commit, pty_spawn, pty_write, pty_resize, pty_kill, agent_cli])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            open_project,
+            create_project,
+            project_tree,
+            watch_project,
+            read_markdown,
+            save_markdown,
+            create_tree_item,
+            read_project_config,
+            save_project_config,
+            git_is_repo,
+            git_init,
+            git_status,
+            git_diff,
+            git_add,
+            git_unstage,
+            git_commit,
+            git_remotes,
+            git_remote_add,
+            git_remote_remove,
+            git_fetch,
+            git_pull,
+            git_push,
+            git_branches,
+            git_checkout,
+            git_log,
+            pty_spawn,
+            pty_write,
+            pty_resize,
+            pty_kill,
+            agent_cli
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

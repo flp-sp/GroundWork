@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createProject, createTreeItem, gitCommit, gitDiff, gitStatus, onProjectTreeChanged, openProject, pickProjectRoot, projectTree, readMarkdown, saveMarkdown, saveProjectConfig, watchProject, type GitStatus, type MarkdownFile, type ProjectInfo } from "./lib/tauri";
+import {
+  createProject, createTreeItem, onProjectTreeChanged, openProject, pickProjectRoot, projectTree, readMarkdown, saveMarkdown, saveProjectConfig, watchProject,
+  gitIsRepo, gitInit, gitStatus, gitDiff, gitAdd, gitUnstage, gitCommit,
+  gitRemotes, gitRemoteAdd, gitRemoteRemove, gitFetch, gitPull, gitPush,
+  gitBranches, gitCheckout, gitLog,
+  type GitStatus, type GitRemote, type GitBranches, type GitLogEntry, type GitChange, type MarkdownFile, type ProjectInfo,
+} from "./lib/tauri";
 import { agentCli, ptyKill, ptySpawn } from "./lib/pty";
 import { clearPtyHistory, startPtyStream } from "./lib/ptyStream";
 import PtyView from "./components/PtyView";
@@ -135,10 +141,22 @@ export default function App() {
     name: "loja-online",
   });
   const [commitMsg, setCommitMsg] = useState("");
-  const [commitStatus, setCommitStatus] = useState("");
+  const [gitMsg, setGitMsg] = useState("");
+  const [isRepo, setIsRepo] = useState<boolean | null>(null);
   const [repoStatus, setRepoStatus] = useState<GitStatus | null>(null);
+  const [remotes, setRemotes] = useState<GitRemote[]>([]);
+  const [selectedRemote, setSelectedRemote] = useState("");
+  const [branches, setBranches] = useState<GitBranches | null>(null);
+  const [logEntries, setLogEntries] = useState<GitLogEntry[]>([]);
   const [diffText, setDiffText] = useState("");
   const [diffPath, setDiffPath] = useState<string | null>(null);
+  const [diffStaged, setDiffStaged] = useState(false);
+  const [remoteName, setRemoteName] = useState("");
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [newBranchName, setNewBranchName] = useState("");
+  const [gitBusy, setGitBusy] = useState(false);
+  const diffPathRef = useRef<string | null>(null);
+  const diffStagedRef = useRef(false);
   const [sessions, setSessions] = useState<Record<string, string>>({});
   const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
 
@@ -383,21 +401,85 @@ export default function App() {
     })();
   }, [projectRoot, termOpen, mode, split, pane2, project.agent]);
 
+  async function refreshGit(root: string, opts?: { keepDiff?: boolean; diffPath?: string | null; diffStaged?: boolean }) {
+    setGitBusy(true);
+    try {
+      const repo = await gitIsRepo(root);
+      setIsRepo(repo);
+      if (!repo) {
+        setRepoStatus(null);
+        setRemotes([]);
+        setBranches(null);
+        setLogEntries([]);
+        setDiffText("");
+        setDiffPath(null);
+        setDiffStaged(false);
+        setGitMsg("Este diretório ainda não é um repositório Git.");
+        return;
+      }
+      const [status, rems, brs, log] = await Promise.all([
+        gitStatus(root),
+        gitRemotes(root),
+        gitBranches(root),
+        gitLog(root, 10),
+      ]);
+      setRepoStatus(status);
+      setRemotes(rems);
+      setBranches(brs);
+      setLogEntries(log);
+      setSelectedRemote((prev) => {
+        if (prev && rems.some((r) => r.name === prev)) return prev;
+        const origin = rems.find((r) => r.name === "origin");
+        return origin?.name || rems[0]?.name || "";
+      });
+      const keepPath = opts?.keepDiff ? (opts.diffPath ?? null) : null;
+      const keepStaged = opts?.keepDiff ? !!opts.diffStaged : false;
+      if (!opts?.keepDiff) {
+        diffPathRef.current = null;
+        diffStagedRef.current = false;
+        setDiffPath(null);
+        setDiffStaged(false);
+        setDiffText("");
+      } else if (keepPath) {
+        diffPathRef.current = keepPath;
+        diffStagedRef.current = keepStaged;
+        setDiffPath(keepPath);
+        setDiffStaged(keepStaged);
+        try { setDiffText(await gitDiff(root, keepPath, keepStaged)); } catch { setDiffText(""); }
+      } else {
+        diffPathRef.current = null;
+        diffStagedRef.current = false;
+        setDiffPath(null);
+        setDiffStaged(false);
+        setDiffText("");
+      }
+    } catch (e) {
+      setGitMsg(String(e));
+    } finally {
+      setGitBusy(false);
+    }
+  }
+
   useEffect(() => {
     if (mode !== "git" || !projectRoot) return;
-    void (async () => {
-      try {
-        const status = await gitStatus(projectRoot);
-        setRepoStatus(status);
-        const diff = await gitDiff(projectRoot);
-        setDiffText(diff);
-        setCommitStatus("");
-      } catch (e) {
-        setCommitStatus(String(e));
-        setRepoStatus(null);
-      }
-    })();
+    void refreshGit(projectRoot);
   }, [mode, projectRoot]);
+
+  async function runGitAction(action: () => Promise<string | void>, opts?: { refresh?: boolean; keepDiff?: boolean }) {
+    if (!projectRoot) return;
+    setGitBusy(true);
+    setGitMsg("");
+    try {
+      const res = await action();
+      if (typeof res === "string" && res.trim()) setGitMsg(res);
+      if (opts?.refresh !== false) await refreshGit(projectRoot, { keepDiff: opts?.keepDiff, diffPath: diffPathRef.current, diffStaged: diffStagedRef.current });
+    } catch (e) {
+      setGitMsg(String(e));
+      try { if (opts?.refresh !== false) await refreshGit(projectRoot, { keepDiff: true, diffPath: diffPathRef.current, diffStaged: diffStagedRef.current }); } catch { /* ignore */ }
+    } finally {
+      setGitBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!enabled[project.agent]) {
@@ -824,51 +906,217 @@ export default function App() {
     );
   }
 
-  async function selectDiff(path: string | null) {
+  async function selectDiff(path: string | null, staged: boolean) {
     if (!projectRoot) return;
+    diffPathRef.current = path;
+    diffStagedRef.current = staged;
     setDiffPath(path);
+    setDiffStaged(staged);
+    if (!path) { setDiffText(""); return; }
     try {
-      setDiffText(await gitDiff(projectRoot, path || undefined));
+      setDiffText(await gitDiff(projectRoot, path, staged));
     } catch (e) {
-      setCommitStatus(String(e));
+      setGitMsg(String(e));
+      setDiffText("");
     }
   }
 
   async function doCommit() {
     if (!projectRoot) return;
-    setCommitStatus("");
-    try {
-      setCommitStatus(await gitCommit(projectRoot, commitMsg));
+    const msg = commitMsg.trim();
+    if (!msg) { setGitMsg("Digite uma mensagem de commit."); return; }
+    await runGitAction(async () => {
+      const out = await gitCommit(projectRoot, msg);
       setCommitMsg("");
-      const status = await gitStatus(projectRoot);
-      setRepoStatus(status);
-      setDiffText(await gitDiff(projectRoot, diffPath || undefined));
-    } catch (e) {
-      setCommitStatus(String(e));
-    }
+      return out;
+    });
+  }
+
+  async function doInit() {
+    if (!projectRoot) return;
+    await runGitAction(() => gitInit(projectRoot));
+  }
+
+  async function doAdd(paths: string[], all = false) {
+    if (!projectRoot) return;
+    await runGitAction(() => gitAdd(projectRoot, paths, all), { keepDiff: true });
+  }
+
+  async function doUnstage(paths: string[]) {
+    if (!projectRoot) return;
+    await runGitAction(() => gitUnstage(projectRoot, paths), { keepDiff: true });
+  }
+
+  async function doRemoteAdd() {
+    if (!projectRoot) return;
+    const name = remoteName.trim();
+    const url = remoteUrl.trim();
+    if (!name || !url) { setGitMsg("Informe nome e URL do remote."); return; }
+    await runGitAction(async () => {
+      await gitRemoteAdd(projectRoot, name, url);
+      setRemoteName("");
+      setRemoteUrl("");
+      setSelectedRemote(name);
+      return `Remote "${name}" adicionado.`;
+    });
+  }
+
+  async function doRemoteRemove() {
+    if (!projectRoot || !selectedRemote) return;
+    await runGitAction(async () => {
+      await gitRemoteRemove(projectRoot, selectedRemote);
+      return `Remote "${selectedRemote}" removido.`;
+    });
+  }
+
+  async function doFetch() {
+    if (!projectRoot || !selectedRemote) { setGitMsg("Selecione um remote."); return; }
+    await runGitAction(() => gitFetch(projectRoot, selectedRemote));
+  }
+
+  async function doPull() {
+    if (!projectRoot || !selectedRemote) { setGitMsg("Selecione um remote."); return; }
+    const branch = branches?.current || "";
+    await runGitAction(() => gitPull(projectRoot, selectedRemote, branch));
+  }
+
+  async function doPush() {
+    if (!projectRoot || !selectedRemote) { setGitMsg("Selecione um remote."); return; }
+    const branch = branches?.current || "";
+    await runGitAction(() => gitPush(projectRoot, selectedRemote, branch, true));
+  }
+
+  async function doCheckout(name: string, create = false) {
+    if (!projectRoot) return;
+    const target = name.trim();
+    if (!target) { setGitMsg("Informe o nome da branch."); return; }
+    await runGitAction(async () => {
+      const out = await gitCheckout(projectRoot, target, create);
+      if (create) setNewBranchName("");
+      return out || `Branch "${target}" selecionada.`;
+    });
+  }
+
+  function renderChangeItem(change: GitChange, staged: boolean) {
+    const key = `${staged ? "s" : "u"}-${change.status}-${change.path}`;
+    const active = diffPath === change.path && diffStaged === staged;
+    const label = change.old_path ? `${change.old_path} -> ${change.path}` : change.path;
+    return (
+      <div key={key} className={`gi ${active ? "cur" : ""}`} style={{ cursor: "pointer", alignItems: "center" }}>
+        <button
+          className="mini"
+          style={{ padding: "0 6px", minWidth: 22 }}
+          title={staged ? "Remover do stage (unstage)" : "Adicionar ao stage"}
+          onClick={(e) => { e.stopPropagation(); void (staged ? doUnstage([change.path]) : doAdd([change.path])); }}
+          disabled={gitBusy}
+        >
+          {staged ? "-" : "+"}
+        </button>
+        <b className={change.status.includes("A") || change.status.includes("?") ? "a" : ""}>{change.status}</b>
+        <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={label} onClick={() => void selectDiff(change.path, staged)}>{label}</span>
+      </div>
+    );
   }
 
   function renderGit() {
+    const staged = repoStatus?.staged || [];
+    const unstaged = repoStatus?.unstaged || [];
+    const currentBranch = branches?.current || repoStatus?.branch || "—";
     return (
       <>
-        <aside className="pn" style={{ width: sizes.git, flex: "none" }}>
-          <div className="hd">Controle de versão <span className="r" style={{ color: "var(--mu)", fontWeight: 400 }}>{repoStatus?.branch || "—"}</span></div>
-          <input className="pill" style={{ borderRadius: 6, margin: "10px 14px 6px", width: "calc(100% - 28px)" }} placeholder="Mensagem do commit" aria-label="Mensagem do commit" value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
-          <button className="btn" style={{ margin: "4px 14px 12px" }} onClick={() => void doCommit()}>Fazer commit</button>
-          {commitStatus && <div style={{ color: "var(--mu)", fontSize: 12, padding: "0 16px 8px", whiteSpace: "pre-wrap" }}>{commitStatus}</div>}
-          <div style={{ color: "var(--mu)", fontSize: 12, padding: "4px 16px" }}>Alterações</div>
-          {!projectRoot && <div style={{ color: "var(--mu)", fontSize: 12, padding: "4px 16px" }}>Nenhum projeto aberto</div>}
-          {repoStatus?.changes.map((change) => (
-            <div key={change.path} className={`gi ${diffPath === change.path ? "cur" : ""}`} style={{ cursor: "pointer" }} onClick={() => void selectDiff(change.path)}>
-              <b className={change.status.includes("A") ? "a" : ""}>{change.status.trim() || "M"}</b>{change.path}
+        <aside className="pn" style={{ width: sizes.git, flex: "none", overflow: "auto" }}>
+          <div className="hd">
+            Controle de versão
+            <span className="r" style={{ color: "var(--mu)", fontWeight: 400 }}>{isRepo ? currentBranch : "sem repo"}</span>
+          </div>
+
+          {!projectRoot && <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px" }}>Nenhum projeto aberto</div>}
+
+          {projectRoot && isRepo === false && (
+            <div style={{ padding: "12px 16px" }}>
+              <p style={{ color: "var(--mu)", fontSize: 13, marginBottom: 10 }}>Este diretório não é um repositório Git.</p>
+              <button className="btn" onClick={() => void doInit()} disabled={gitBusy}>Git init</button>
             </div>
-          ))}
-          {repoStatus && repoStatus.changes.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "4px 16px" }}>Nenhuma alteração</div>}
+          )}
+
+          {projectRoot && isRepo && (
+            <>
+              <div style={{ padding: "8px 14px", borderBottom: "1px solid var(--ln2)", display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <label style={{ color: "var(--mu)", fontSize: 12, minWidth: 46 }}>Branch</label>
+                  <select className="mini" style={{ flex: 1, minWidth: 0 }} value={currentBranch} onChange={(e) => void doCheckout(e.target.value, false)} disabled={gitBusy}>
+                    {(branches?.local.length ? branches.local : [currentBranch]).map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input className="mini" style={{ flex: 1, minWidth: 0 }} placeholder="nova branch" aria-label="Nova branch" value={newBranchName} onChange={(e) => setNewBranchName(e.target.value)} />
+                  <button className="mini" onClick={() => void doCheckout(newBranchName, true)} disabled={gitBusy || !newBranchName.trim()}>Criar</button>
+                </div>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <label style={{ color: "var(--mu)", fontSize: 12, minWidth: 46 }}>Remote</label>
+                  <select className="mini" style={{ flex: 1, minWidth: 0 }} value={selectedRemote} onChange={(e) => setSelectedRemote(e.target.value)} disabled={gitBusy || remotes.length === 0}>
+                    {remotes.length === 0 && <option value="">(nenhum remote)</option>}
+                    {remotes.map((r) => <option key={r.name} value={r.name}>{r.name} — {r.fetch || r.push}</option>)}
+                  </select>
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button className="mini" onClick={() => void doFetch()} disabled={gitBusy || !selectedRemote}>Fetch</button>
+                  <button className="mini" onClick={() => void doPull()} disabled={gitBusy || !selectedRemote}>Pull</button>
+                  <button className="mini" onClick={() => void doPush()} disabled={gitBusy || !selectedRemote}>Push</button>
+                  <button className="mini" onClick={() => void refreshGit(projectRoot)} disabled={gitBusy}>Atualizar</button>
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input className="mini" style={{ flex: 1, minWidth: 0 }} placeholder="nome (origin)" aria-label="Nome do remote" value={remoteName} onChange={(e) => setRemoteName(e.target.value)} />
+                  <input className="mini" style={{ flex: 2, minWidth: 0 }} placeholder="url do remote" aria-label="URL do remote" value={remoteUrl} onChange={(e) => setRemoteUrl(e.target.value)} />
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button className="mini" onClick={() => void doRemoteAdd()} disabled={gitBusy || !remoteName.trim() || !remoteUrl.trim()}>Adicionar remote</button>
+                  <button className="mini" onClick={() => void doRemoteRemove()} disabled={gitBusy || !selectedRemote}>Remover remote</button>
+                </div>
+              </div>
+
+              <div style={{ padding: "10px 14px 6px", borderBottom: "1px solid var(--ln2)" }}>
+                <input className="pill" style={{ borderRadius: 6, margin: 0, width: "100%" }} placeholder="Mensagem do commit" aria-label="Mensagem do commit" value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
+                <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center" }}>
+                  <button className="btn" onClick={() => void doCommit()} disabled={gitBusy || staged.length === 0 || !commitMsg.trim()}>Commit ({staged.length})</button>
+                  <button className="mini" onClick={() => void doAdd([], true)} disabled={gitBusy || unstaged.length === 0}>Adicionar tudo</button>
+                </div>
+              </div>
+
+              <div style={{ color: "var(--mu)", fontSize: 12, padding: "8px 16px 4px", display: "flex", justifyContent: "space-between" }}>
+                <span>Staged</span><span>{staged.length}</span>
+              </div>
+              {staged.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "2px 16px 8px" }}>Nada staged</div>}
+              {staged.map((c) => renderChangeItem(c, true))}
+
+              <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px 4px", display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--ln2)", marginTop: 6 }}>
+                <span>Alterações</span><span>{unstaged.length}</span>
+              </div>
+              {unstaged.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "2px 16px 8px" }}>Nenhuma alteração</div>}
+              {unstaged.map((c) => renderChangeItem(c, false))}
+
+              <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px 4px", display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--ln2)", marginTop: 6 }}>
+                <span>Commits recentes</span><span>{logEntries.length}</span>
+              </div>
+              {logEntries.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "2px 16px 10px" }}>Nenhum commit</div>}
+              {logEntries.map((entry) => (
+                <div key={entry.hash} style={{ padding: "4px 16px", fontSize: 12 }}>
+                  <div style={{ color: "var(--tx)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={entry.subject}>{entry.subject || "(sem mensagem)"}</div>
+                  <div style={{ color: "var(--mu)" }}>{entry.hash.slice(0, 7)} · {entry.author} · {entry.date}</div>
+                </div>
+              ))}
+            </>
+          )}
+
+          {gitMsg && <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px", whiteSpace: "pre-wrap", borderTop: "1px solid var(--ln2)" }}>{gitMsg}</div>}
         </aside>
         <section className="pn" style={{ flex: 1 }}>
-          <div className="hd">{diffPath || "diff"} <span style={{ color: "var(--mu)", fontWeight: 400 }}>diff</span></div>
+          <div className="hd">
+            {diffPath ? `${diffPath}${diffStaged ? " (staged)" : " (working tree)"}` : "diff"}
+            <span style={{ color: "var(--mu)", fontWeight: 400, marginLeft: 8 }}>diff</span>
+          </div>
           <div className="log" style={{ fontSize: 13, whiteSpace: "pre-wrap" }}>
-            {diffText || <span style={{ color: "var(--mu)" }}>Sem alterações para exibir.</span>}
+            {diffText || <span style={{ color: "var(--mu)" }}>{diffPath ? "Sem diff para exibir." : "Selecione um arquivo para ver o diff."}</span>}
           </div>
         </section>
       </>
@@ -1115,7 +1363,7 @@ export default function App() {
       </div>
       <div id="st">
         <span>{project.sdd} · {project.cx}</span>
-        <span>⑂ main</span>
+        <span>⑂ {branches?.current || repoStatus?.branch || "main"}</span>
         <span
           style={{ color: saveStatus ? "var(--ok)" : dirtyFiles.length ? "var(--wr)" : "var(--mu)" }}
           title="Ctrl+S salva apenas o arquivo aberto no editor"
