@@ -1,6 +1,6 @@
 //! Initial SDD structure templates (Portuguese-BR).
 
-pub fn files_for(complexity: &str) -> Vec<(&'static str, &'static str)> {
+pub fn files_for(complexity: &str) -> Result<Vec<(&'static str, &'static str)>, String> {
     let mut files = Vec::new();
 
     match complexity {
@@ -51,45 +51,64 @@ pub fn files_for(complexity: &str) -> Vec<(&'static str, &'static str)> {
         "Complexo" => {
             files.push((
                 ".groundwork/project.md",
-                "# Projeto\n\n> Contexto geral do projeto.\n",
+                "# Projeto\n\n> Contexto geral do projeto.\n\n## Visão\n\nDescreva o produto e o público.\n",
             ));
             files.push((
                 ".groundwork/constitution.md",
-                "# Constituição\n\n> Princípios inegociáveis do projeto.\n",
+                "# Constituição\n\n> Princípios inegociáveis do projeto.\n\n- A spec é o artefato principal\n- Regra inicial 2\n",
             ));
-            for (name, body) in [
-                ("product", "# Produto\n\n## Visão\n\n"),
-                ("tech", "# Tecnologia\n\n## Stack\n\n"),
-                ("structure", "# Estrutura\n\n"),
-            ] {
-                files.push((
-                    match name {
-                        "product" => ".groundwork/steering/product.md",
-                        "tech" => ".groundwork/steering/tech.md",
-                        _ => ".groundwork/steering/structure.md",
-                    },
-                    body,
-                ));
-            }
+            files.push((
+                ".groundwork/steering/product.md",
+                "# Produto\n\n## Visão\n\nDescreva o produto e o público.\n\n## Objetivos\n\n- Objetivo 1\n",
+            ));
+            files.push((
+                ".groundwork/steering/tech.md",
+                "# Tecnologia\n\n## Stack\n\n- Linguagem / framework\n\n## Padrões\n\n- Padrão inicial\n",
+            ));
+            files.push((
+                ".groundwork/steering/structure.md",
+                "# Estrutura\n\nDescreva a organização do código e dos documentos.\n",
+            ));
             files.push((
                 ".groundwork/planning/prd.md",
-                "# PRD\n\n## Contexto\n\n## Requisitos de alto nível\n",
+                "# PRD\n\n## Contexto\n\n## Problema\n\n## Requisitos de alto nível\n\n- Requisito 1\n",
             ));
             files.push((
                 ".groundwork/planning/architecture.md",
-                "# Arquitetura\n\n## Visão geral\n\n## Decisões estruturais\n",
+                "# Arquitetura\n\n## Visão geral\n\n## Componentes\n\n## Decisões estruturais\n",
             ));
             files.push((
                 ".groundwork/planning/epics.md",
-                "# Épicos\n\n## Épico 1\n",
+                "# Épicos\n\n## Épico 1\n\n- Objetivo:\n- Critério de sucesso:\n",
             ));
-            files.push((".groundwork/planning/decisions/.gitkeep", ""));
-            files.push((".groundwork/specs/.gitkeep", ""));
-            files.push((".groundwork/changes/.gitkeep", ""));
+            files.push((
+                ".groundwork/planning/decisions/001-decisao-inicial.md",
+                "# ADR 001 — Decisão inicial\n\n## Status\n\nAceita\n\n## Contexto\n\nDescreva o contexto da decisão.\n\n## Decisão\n\nDescreva a decisão tomada.\n\n## Consequências\n\n- Consequência 1\n",
+            ));
+            files.push((
+                ".groundwork/specs/001-feature/spec.md",
+                "# 001 — Nome da capacidade\n\n## Visão geral\n\nDescreva a capacidade e seu objetivo.\n\n## Requisitos\n\n- [ ] Requisito 1\n\n## Cenários\n\n### Cenário 1\n- Dado ...\n- Quando ...\n- Então ...\n",
+            ));
+            files.push((
+                ".groundwork/changes/001-mudanca/proposal.md",
+                "# Proposta — 001 Mudança\n\n## Por quê\n\nExplique o motivo da mudança.\n\n## O que muda\n\n- Mudança 1\n\n## Impacto\n\n- Specs afetadas:\n- Código afetado:\n",
+            ));
+            files.push((
+                ".groundwork/changes/001-mudanca/design.md",
+                "# Design — 001 Mudança\n\n## Abordagem\n\nDescreva a solução proposta.\n\n## Detalhes\n\n- Detalhe 1\n",
+            ));
+            files.push((
+                ".groundwork/changes/001-mudanca/tasks.md",
+                "# Tarefas — 001 Mudança\n\n- [ ] 1.1 Tarefa 1\n- [ ] 1.2 Tarefa 2\n",
+            ));
+            files.push((
+                ".groundwork/changes/001-mudanca/specs/001-feature/spec.md",
+                "# Delta — 001-feature\n\n## ADDED Requirements\n\n### Requisito novo\nDescreva o requisito.\n\n#### Scenario: Exemplo\n- Dado ...\n- Quando ...\n- Então ...\n",
+            ));
             files.push((".groundwork/archive/.gitkeep", ""));
         }
-        _ => {}
+        _ => return Err(format!("complexidade de SDD inválida: {}", complexity)),
     }
 
-    files
+    Ok(files)
 }

@@ -133,7 +133,7 @@ export default function App() {
   );
   const [editingLine, setEditingLine] = useState<number | null>(null);
   const [saveStatus, setSaveStatus] = useState("");
-  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ specs: true, "specs/001-login": true, steering: true });
+  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ ".groundwork": true, ".groundwork/specs": true, ".groundwork/steering": true, specs: true, "specs/001-login": true, steering: true });
   const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
     agent: "claude",
     sdd: "Kiro",
@@ -1219,12 +1219,24 @@ export default function App() {
     setProjectName(info.name);
     setRealFiles(info.files);
     setRealDirs(info.dirs || []);
-    setCurrentFile(info.files[0]?.path || "");
+    const preferredNames = ["project.md", "constitution.md", "README.md"];
+    const defaultFile =
+      info.files.find((f) => preferredNames.includes(f.name))?.path ||
+      info.files[0]?.path ||
+      "";
+    setCurrentFile(defaultFile);
     setLines({});
     setSavedLines({});
     setEditingLine(null);
     setSaveStatus("");
-    if (info.files[0]) void loadFile(info.root, info.files[0].path);
+    if (defaultFile) void loadFile(info.root, defaultFile);
+    const open: Record<string, boolean> = { ".groundwork": true };
+    for (const d of info.dirs || []) {
+      const parts = d.split("/");
+      if (parts[0] === ".groundwork" && parts.length <= 3) open[d] = true;
+      else if (parts.length <= 2) open[d] = true;
+    }
+    setOpenDirs(open);
     hasConfigRef.current = !!info.config;
     let restored: Mode = "home";
     if (info.config) {

@@ -98,7 +98,7 @@ fn walk_markdown(
         .filter_map(|e| e.ok())
         .filter(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            !name.starts_with('.')
+            name == ".groundwork" || !name.starts_with('.')
         })
         .collect();
     entries.sort_by_key(|e| e.file_name());
@@ -194,7 +194,8 @@ fn watch_project(
             .iter()
             .filter_map(|path| path.strip_prefix(&watch_root).ok())
             .filter(|rel| {
-                if rel.components().next().map(|c| c.as_os_str() == ".groundwork").unwrap_or(false) {
+                let first = rel.components().next().and_then(|c| c.as_os_str().to_str());
+                if matches!(first, Some(name) if name.starts_with('.') && name != ".groundwork") {
                     return false;
                 }
                 let ext = rel.extension().and_then(|e| e.to_str());
@@ -254,7 +255,7 @@ fn create_project(
     }
     fs::create_dir(&target).map_err(|e| format!("failed to create project folder: {}", e))?;
 
-    let files = templates::files_for(complexity);
+    let files = templates::files_for(complexity)?;
     write_template_files(&target, &files)?;
 
     let config = ProjectConfig {
