@@ -160,3 +160,13 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Edição pela área do arquivo:** clicar em qualquer lugar da área do arquivo aberto abre o editor com o arquivo inteiro (não apenas a linha clicada). A prévia Markdown é atualizada ao vivo abaixo do campo; `Esc`, "Concluir" ou clique fora da área encerram a edição.
 - **Mudanças externas:** backend observa a raiz do projeto com `notify` e emite evento para o frontend recarregar a árvore automaticamente. Se o arquivo aberto estiver limpo, seu conteúdo é recarregado do disco; se houver alterações não salvas, o buffer local é preservado e a barra de status avisa conflito. Arquivo removido fora do app limpa a seleção.
 - **Troca de projeto/agente:** ao mudar a raiz do projeto, o terminal comum é reiniciado com o diretório da nova raiz; ao mudar apenas o agente principal, as sessões PTY de agente são encerradas e recriadas com o CLI correto e o terminal comum permanece.
+
+## 13. Decisões sobre o painel Git (21/12/2026)
+
+- **Largura:** o painel "Controle de versão" permanece com ~300px fixos; o layout foi redesenhado para caber nessa largura, sem scroll horizontal.
+- **Componentes:** a UI do painel é dividida em `BranchSelector`, `SyncBar`, `Remotes`, `ChangesList`, `CommitBox`, `CommitHistory` e `GitFeedback`, sob `src/components/git/`. O estado de domínio continua no `App.tsx`.
+- **Sincronização:** o frontend passa a usar o comando Rust de leitura `git_sync_state` (upstream, ahead/behind e hashes não enviados). Ele alimenta os indicadores ↑/↓, o botão principal contextual (Push → Pull → Fetch) e a marca de commits não enviados.
+- **Descarte:** o comando Rust `git_discard` foi autorizado; atua no working tree (`restore --worktree` para versionados, `clean -f` para untracked) e é chamado somente após confirmação inline no frontend.
+- **Histórico:** `git_log` mantém o campo `date` (AAAA-MM-DD) e passa a incluir `timestamp` ISO para datas relativas no frontend; a data absoluta aparece no tooltip.
+- **Feedback:** a mensagem fixa no rodapé foi substituída por toast com `aria-live`. Sucesso some sozinho; erro permanece e oferece botão de copiar o texto do Git.
+- **Remotes:** ficam em seção recolhível, fechada por padrão. As ações de sincronização ficam em um botão principal e um menu `⋯`, sem nova biblioteca de UI.

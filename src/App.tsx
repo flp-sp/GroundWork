@@ -1,14 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createProject, createTreeItem, onProjectTreeChanged, openProject, pickProjectRoot, projectTree, readMarkdown, saveMarkdown, saveProjectConfig, watchProject,
-  gitIsRepo, gitInit, gitStatus, gitDiff, gitAdd, gitUnstage, gitCommit,
+  gitIsRepo, gitInit, gitStatus, gitDiff, gitAdd, gitUnstage, gitCommit, gitDiscard,
   gitRemotes, gitRemoteAdd, gitRemoteRemove, gitFetch, gitPull, gitPush,
-  gitBranches, gitCheckout, gitLog,
-  type GitStatus, type GitRemote, type GitBranches, type GitLogEntry, type GitChange, type MarkdownFile, type ProjectInfo,
+  gitBranches, gitCheckout, gitLog, gitSyncState,
+  type GitStatus, type GitRemote, type GitBranches, type GitLogEntry, type GitSyncState, type MarkdownFile, type ProjectInfo,
 } from "./lib/tauri";
 import { agentCli, ptyKill, ptySpawn } from "./lib/pty";
 import { clearPtyHistory, startPtyStream } from "./lib/ptyStream";
 import PtyView from "./components/PtyView";
+import BranchSelector from "./components/git/BranchSelector";
+import ChangesList from "./components/git/ChangesList";
+import CommitBox from "./components/git/CommitBox";
+import CommitHistory from "./components/git/CommitHistory";
+import GitFeedback from "./components/git/GitFeedback";
+import Remotes from "./components/git/Remotes";
+import SyncBar from "./components/git/SyncBar";
+import type { GitActionKey, GitBusyAction, GitNotice, NoticeKind } from "./components/git/types";
 
 type AgentKey = "claude" | "codex" | "opencode";
 type Mode = "home" | "git" | "settings" | "wiz" | AgentKey;
@@ -141,12 +149,13 @@ export default function App() {
     name: "loja-online",
   });
   const [commitMsg, setCommitMsg] = useState("");
-  const [gitMsg, setGitMsg] = useState("");
+  const [gitNotice, setGitNotice] = useState<GitNotice | null>(null);
   const [isRepo, setIsRepo] = useState<boolean | null>(null);
   const [repoStatus, setRepoStatus] = useState<GitStatus | null>(null);
   const [remotes, setRemotes] = useState<GitRemote[]>([]);
   const [selectedRemote, setSelectedRemote] = useState("");
   const [branches, setBranches] = useState<GitBranches | null>(null);
+  const [syncState, setSyncState] = useState<GitSyncState | null>(null);
   const [logEntries, setLogEntries] = useState<GitLogEntry[]>([]);
   const [diffText, setDiffText] = useState("");
   const [diffPath, setDiffPath] = useState<string | null>(null);
@@ -154,7 +163,10 @@ export default function App() {
   const [remoteName, setRemoteName] = useState("");
   const [remoteUrl, setRemoteUrl] = useState("");
   const [newBranchName, setNewBranchName] = useState("");
-  const [gitBusy, setGitBusy] = useState(false);
+  const [remotesOpen, setRemotesOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState<GitBusyAction>(null);
+  const noticeIdRef = useRef(0);
+  const gitBusy = busyAction !== null;
   const diffPathRef = useRef<string | null>(null);
   const diffStagedRef = useRef(false);
   const [sessions, setSessions] = useState<Record<string, string>>({});
@@ -401,32 +413,54 @@ export default function App() {
     })();
   }, [projectRoot, termOpen, mode, split, pane2, project.agent]);
 
+  const dismissNotice = useCallback(() => setGitNotice(null), []);
+
+  function notify(kind: NoticeKind, text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    noticeIdRef.current += 1;
+    setGitNotice({ id: noticeIdRef.current, kind, text: clean });
+  }
+
+  async function runBusy<T>(key: GitActionKey, action: () => Promise<T>): Promise<T> {
+    setBusyAction(key);
+    try {
+      return await action();
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function refreshGit(root: string, opts?: { keepDiff?: boolean; diffPath?: string | null; diffStaged?: boolean }) {
-    setGitBusy(true);
     try {
       const repo = await gitIsRepo(root);
       setIsRepo(repo);
       if (!repo) {
         setRepoStatus(null);
         setRemotes([]);
+        setSelectedRemote("");
         setBranches(null);
+        setSyncState(null);
         setLogEntries([]);
         setDiffText("");
         setDiffPath(null);
         setDiffStaged(false);
-        setGitMsg("Este diretório ainda não é um repositório Git.");
+        diffPathRef.current = null;
+        diffStagedRef.current = false;
         return;
       }
-      const [status, rems, brs, log] = await Promise.all([
+      const [status, rems, brs, log, sync] = await Promise.all([
         gitStatus(root),
         gitRemotes(root),
         gitBranches(root),
         gitLog(root, 10),
+        gitSyncState(root).catch(() => null),
       ]);
       setRepoStatus(status);
       setRemotes(rems);
       setBranches(brs);
       setLogEntries(log);
+      setSyncState(sync);
       setSelectedRemote((prev) => {
         if (prev && rems.some((r) => r.name === prev)) return prev;
         const origin = rems.find((r) => r.name === "origin");
@@ -454,31 +488,41 @@ export default function App() {
         setDiffText("");
       }
     } catch (e) {
-      setGitMsg(String(e));
-    } finally {
-      setGitBusy(false);
+      notify("error", String(e));
     }
   }
 
   useEffect(() => {
     if (mode !== "git" || !projectRoot) return;
-    void refreshGit(projectRoot);
+    void runBusy("refresh", () => refreshGit(projectRoot));
   }, [mode, projectRoot]);
 
-  async function runGitAction(action: () => Promise<string | void>, opts?: { refresh?: boolean; keepDiff?: boolean }) {
+  type GitActionOptions = {
+    refresh?: boolean;
+    keepDiff?: boolean;
+    success?: (result: string | void) => string | null;
+  };
+
+  async function runGitAction(key: GitActionKey, action: () => Promise<string | void>, opts?: GitActionOptions) {
     if (!projectRoot) return;
-    setGitBusy(true);
-    setGitMsg("");
-    try {
-      const res = await action();
-      if (typeof res === "string" && res.trim()) setGitMsg(res);
-      if (opts?.refresh !== false) await refreshGit(projectRoot, { keepDiff: opts?.keepDiff, diffPath: diffPathRef.current, diffStaged: diffStagedRef.current });
-    } catch (e) {
-      setGitMsg(String(e));
-      try { if (opts?.refresh !== false) await refreshGit(projectRoot, { keepDiff: true, diffPath: diffPathRef.current, diffStaged: diffStagedRef.current }); } catch { /* ignore */ }
-    } finally {
-      setGitBusy(false);
-    }
+    setGitNotice(null);
+    await runBusy(key, async () => {
+      try {
+        const result = await action();
+        const message = opts?.success ? opts.success(result) : typeof result === "string" ? result.trim() : "";
+        if (message) notify("success", message);
+        if (opts?.refresh !== false) {
+          await refreshGit(projectRoot, { keepDiff: opts?.keepDiff, diffPath: diffPathRef.current, diffStaged: diffStagedRef.current });
+        }
+      } catch (e) {
+        notify("error", String(e));
+        try {
+          if (opts?.refresh !== false) {
+            await refreshGit(projectRoot, { keepDiff: true, diffPath: diffPathRef.current, diffStaged: diffStagedRef.current });
+          }
+        } catch { /* ignore */ }
+      }
+    });
   }
 
   useEffect(() => {
@@ -916,7 +960,7 @@ export default function App() {
     try {
       setDiffText(await gitDiff(projectRoot, path, staged));
     } catch (e) {
-      setGitMsg(String(e));
+      notify("error", String(e));
       setDiffText("");
     }
   }
@@ -924,191 +968,189 @@ export default function App() {
   async function doCommit() {
     if (!projectRoot) return;
     const msg = commitMsg.trim();
-    if (!msg) { setGitMsg("Digite uma mensagem de commit."); return; }
-    await runGitAction(async () => {
+    if (!msg) { notify("info", "Digite uma mensagem de commit."); return; }
+    await runGitAction("commit", async () => {
       const out = await gitCommit(projectRoot, msg);
       setCommitMsg("");
       return out;
-    });
+    }, { success: () => "Commit criado." });
   }
 
   async function doInit() {
     if (!projectRoot) return;
-    await runGitAction(() => gitInit(projectRoot));
+    await runGitAction("init", () => gitInit(projectRoot), { success: () => "Repositório Git inicializado." });
   }
 
   async function doAdd(paths: string[], all = false) {
     if (!projectRoot) return;
-    await runGitAction(() => gitAdd(projectRoot, paths, all), { keepDiff: true });
+    await runGitAction("stage", () => gitAdd(projectRoot, paths, all), {
+      keepDiff: true,
+      success: () => all ? "Todos os arquivos foram adicionados ao stage." : "Arquivo adicionado ao stage.",
+    });
   }
 
   async function doUnstage(paths: string[]) {
     if (!projectRoot) return;
-    await runGitAction(() => gitUnstage(projectRoot, paths), { keepDiff: true });
+    await runGitAction("unstage", () => gitUnstage(projectRoot, paths), {
+      keepDiff: true,
+      success: () => paths.length === 1 ? "Arquivo removido do stage." : `${paths.length} arquivos removidos do stage.`,
+    });
+  }
+
+  async function doDiscard(paths: string[]) {
+    if (!projectRoot) return;
+    await runGitAction("discard", () => gitDiscard(projectRoot, paths), {
+      keepDiff: true,
+      success: () => paths.length === 1 ? "Alterações descartadas." : `${paths.length} arquivos descartados.`,
+    });
   }
 
   async function doRemoteAdd() {
     if (!projectRoot) return;
     const name = remoteName.trim();
     const url = remoteUrl.trim();
-    if (!name || !url) { setGitMsg("Informe nome e URL do remote."); return; }
-    await runGitAction(async () => {
+    if (!name || !url) { notify("info", "Informe nome e URL do remote."); return; }
+    await runGitAction("remote", async () => {
       await gitRemoteAdd(projectRoot, name, url);
       setRemoteName("");
       setRemoteUrl("");
       setSelectedRemote(name);
-      return `Remote "${name}" adicionado.`;
-    });
+    }, { success: () => `Remote "${name}" adicionado.` });
   }
 
   async function doRemoteRemove() {
     if (!projectRoot || !selectedRemote) return;
-    await runGitAction(async () => {
-      await gitRemoteRemove(projectRoot, selectedRemote);
-      return `Remote "${selectedRemote}" removido.`;
+    const removed = selectedRemote;
+    await runGitAction("remote", () => gitRemoteRemove(projectRoot, removed), {
+      success: () => `Remote "${removed}" removido.`,
     });
   }
 
+  function selectedRemoteOrNotify(): string | null {
+    if (projectRoot && selectedRemote) return selectedRemote;
+    notify("info", "Configure ou selecione um remote antes de sincronizar.");
+    return null;
+  }
+
+  async function refreshOnly() {
+    if (!projectRoot) return;
+    await runBusy("refresh", () => refreshGit(projectRoot));
+  }
+
   async function doFetch() {
-    if (!projectRoot || !selectedRemote) { setGitMsg("Selecione um remote."); return; }
-    await runGitAction(() => gitFetch(projectRoot, selectedRemote));
+    if (!projectRoot) return;
+    const remote = selectedRemoteOrNotify();
+    if (!remote) return;
+    await runGitAction("fetch", () => gitFetch(projectRoot, remote), { success: () => "Fetch concluído." });
   }
 
   async function doPull() {
-    if (!projectRoot || !selectedRemote) { setGitMsg("Selecione um remote."); return; }
+    if (!projectRoot) return;
+    const remote = selectedRemoteOrNotify();
+    if (!remote) return;
     const branch = branches?.current || "";
-    await runGitAction(() => gitPull(projectRoot, selectedRemote, branch));
+    await runGitAction("pull", () => gitPull(projectRoot, remote, branch), { success: () => "Pull concluído." });
   }
 
   async function doPush() {
-    if (!projectRoot || !selectedRemote) { setGitMsg("Selecione um remote."); return; }
+    if (!projectRoot) return;
+    const remote = selectedRemoteOrNotify();
+    if (!remote) return;
     const branch = branches?.current || "";
-    await runGitAction(() => gitPush(projectRoot, selectedRemote, branch, true));
+    await runGitAction("push", () => gitPush(projectRoot, remote, branch, true), { success: () => "Push concluído." });
   }
 
   async function doCheckout(name: string, create = false) {
     if (!projectRoot) return;
     const target = name.trim();
-    if (!target) { setGitMsg("Informe o nome da branch."); return; }
-    await runGitAction(async () => {
-      const out = await gitCheckout(projectRoot, target, create);
-      if (create) setNewBranchName("");
-      return out || `Branch "${target}" selecionada.`;
+    if (!target) { notify("info", "Informe o nome da branch."); return; }
+    await runGitAction("checkout", () => gitCheckout(projectRoot, target, create), {
+      success: () => create ? `Branch "${target}" criada.` : `Branch "${target}" selecionada.`,
     });
-  }
-
-  function renderChangeItem(change: GitChange, staged: boolean) {
-    const key = `${staged ? "s" : "u"}-${change.status}-${change.path}`;
-    const active = diffPath === change.path && diffStaged === staged;
-    const label = change.old_path ? `${change.old_path} -> ${change.path}` : change.path;
-    return (
-      <div key={key} className={`gi ${active ? "cur" : ""}`} style={{ cursor: "pointer", alignItems: "center" }}>
-        <button
-          className="mini"
-          style={{ padding: "0 6px", minWidth: 22 }}
-          title={staged ? "Remover do stage (unstage)" : "Adicionar ao stage"}
-          onClick={(e) => { e.stopPropagation(); void (staged ? doUnstage([change.path]) : doAdd([change.path])); }}
-          disabled={gitBusy}
-        >
-          {staged ? "-" : "+"}
-        </button>
-        <b className={change.status.includes("A") || change.status.includes("?") ? "a" : ""}>{change.status}</b>
-        <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={label} onClick={() => void selectDiff(change.path, staged)}>{label}</span>
-      </div>
-    );
+    if (create) setNewBranchName("");
   }
 
   function renderGit() {
-    const staged = repoStatus?.staged || [];
-    const unstaged = repoStatus?.unstaged || [];
+    const staged = repoStatus?.staged ?? [];
+    const unstaged = repoStatus?.unstaged ?? [];
     const currentBranch = branches?.current || repoStatus?.branch || "—";
     return (
       <>
-        <aside className="pn" style={{ width: sizes.git, flex: "none", overflow: "auto" }}>
-          <div className="hd">
-            Controle de versão
-            <span className="r" style={{ color: "var(--mu)", fontWeight: 400 }}>{isRepo ? currentBranch : "sem repo"}</span>
-          </div>
+        <aside className="pn git-panel" style={{ width: sizes.git, flex: "none" }}>
+          <div className="hd git-head">Controle de versão</div>
+          <GitFeedback notice={gitNotice} onDismiss={dismissNotice} />
 
-          {!projectRoot && <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px" }}>Nenhum projeto aberto</div>}
+          {!projectRoot && <div className="git-blank">Nenhum projeto aberto</div>}
 
           {projectRoot && isRepo === false && (
-            <div style={{ padding: "12px 16px" }}>
-              <p style={{ color: "var(--mu)", fontSize: 13, marginBottom: 10 }}>Este diretório não é um repositório Git.</p>
-              <button className="btn" onClick={() => void doInit()} disabled={gitBusy}>Git init</button>
+            <div className="git-blank">
+              <p>Este diretório não é um repositório Git.</p>
+              <button type="button" className="btn" onClick={() => void doInit()} disabled={gitBusy}>Git init</button>
             </div>
           )}
 
           {projectRoot && isRepo && (
             <>
-              <div style={{ padding: "8px 14px", borderBottom: "1px solid var(--ln2)", display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <label style={{ color: "var(--mu)", fontSize: 12, minWidth: 46 }}>Branch</label>
-                  <select className="mini" style={{ flex: 1, minWidth: 0 }} value={currentBranch} onChange={(e) => void doCheckout(e.target.value, false)} disabled={gitBusy}>
-                    {(branches?.local.length ? branches.local : [currentBranch]).map((b) => <option key={b} value={b}>{b}</option>)}
-                  </select>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input className="mini" style={{ flex: 1, minWidth: 0 }} placeholder="nova branch" aria-label="Nova branch" value={newBranchName} onChange={(e) => setNewBranchName(e.target.value)} />
-                  <button className="mini" onClick={() => void doCheckout(newBranchName, true)} disabled={gitBusy || !newBranchName.trim()}>Criar</button>
-                </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <label style={{ color: "var(--mu)", fontSize: 12, minWidth: 46 }}>Remote</label>
-                  <select className="mini" style={{ flex: 1, minWidth: 0 }} value={selectedRemote} onChange={(e) => setSelectedRemote(e.target.value)} disabled={gitBusy || remotes.length === 0}>
-                    {remotes.length === 0 && <option value="">(nenhum remote)</option>}
-                    {remotes.map((r) => <option key={r.name} value={r.name}>{r.name} — {r.fetch || r.push}</option>)}
-                  </select>
-                </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button className="mini" onClick={() => void doFetch()} disabled={gitBusy || !selectedRemote}>Fetch</button>
-                  <button className="mini" onClick={() => void doPull()} disabled={gitBusy || !selectedRemote}>Pull</button>
-                  <button className="mini" onClick={() => void doPush()} disabled={gitBusy || !selectedRemote}>Push</button>
-                  <button className="mini" onClick={() => void refreshGit(projectRoot)} disabled={gitBusy}>Atualizar</button>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input className="mini" style={{ flex: 1, minWidth: 0 }} placeholder="nome (origin)" aria-label="Nome do remote" value={remoteName} onChange={(e) => setRemoteName(e.target.value)} />
-                  <input className="mini" style={{ flex: 2, minWidth: 0 }} placeholder="url do remote" aria-label="URL do remote" value={remoteUrl} onChange={(e) => setRemoteUrl(e.target.value)} />
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button className="mini" onClick={() => void doRemoteAdd()} disabled={gitBusy || !remoteName.trim() || !remoteUrl.trim()}>Adicionar remote</button>
-                  <button className="mini" onClick={() => void doRemoteRemove()} disabled={gitBusy || !selectedRemote}>Remover remote</button>
-                </div>
+              <BranchSelector
+                current={currentBranch}
+                branches={branches?.local ?? []}
+                sync={syncState}
+                newBranchName={newBranchName}
+                disabled={gitBusy}
+                onCheckout={(name) => void doCheckout(name)}
+                onNewBranchChange={setNewBranchName}
+                onCreateBranch={(name) => void doCheckout(name, true)}
+                onCancelNewBranch={() => setNewBranchName("")}
+              />
+              <SyncBar
+                sync={syncState}
+                busy={busyAction}
+                hasRemote={Boolean(selectedRemote)}
+                onFetch={() => void doFetch()}
+                onPull={() => void doPull()}
+                onPush={() => void doPush()}
+                onRefresh={() => void refreshOnly()}
+                onRemotes={() => setRemotesOpen(true)}
+              />
+              <Remotes
+                open={remotesOpen}
+                remotes={remotes}
+                selected={selectedRemote}
+                name={remoteName}
+                url={remoteUrl}
+                disabled={gitBusy}
+                onToggle={() => setRemotesOpen((value) => !value)}
+                onSelect={setSelectedRemote}
+                onNameChange={setRemoteName}
+                onUrlChange={setRemoteUrl}
+                onAdd={() => void doRemoteAdd()}
+                onRemove={() => void doRemoteRemove()}
+              />
+              <CommitBox
+                message={commitMsg}
+                count={staged.length}
+                busy={gitBusy}
+                onMessageChange={setCommitMsg}
+                onCommit={() => void doCommit()}
+              />
+              <div className="git-scroll">
+                <ChangesList
+                  staged={staged}
+                  unstaged={unstaged}
+                  busy={busyAction}
+                  activePath={diffPath}
+                  activeStaged={diffStaged}
+                  onOpenDiff={(path, stagedRow) => void selectDiff(path, stagedRow)}
+                  onStage={(path) => void doAdd([path])}
+                  onUnstage={(path) => void doUnstage([path])}
+                  onDiscard={(path) => void doDiscard([path])}
+                  onStageAll={() => void doAdd([], true)}
+                  onUnstageAll={() => void doUnstage(repoStatus?.staged.map((change) => change.path) ?? [])}
+                />
+                <CommitHistory entries={logEntries} unpushed={syncState?.unpushed ?? []} />
               </div>
-
-              <div style={{ padding: "10px 14px 6px", borderBottom: "1px solid var(--ln2)" }}>
-                <input className="pill" style={{ borderRadius: 6, margin: 0, width: "100%" }} placeholder="Mensagem do commit" aria-label="Mensagem do commit" value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
-                <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center" }}>
-                  <button className="btn" onClick={() => void doCommit()} disabled={gitBusy || staged.length === 0 || !commitMsg.trim()}>Commit ({staged.length})</button>
-                  <button className="mini" onClick={() => void doAdd([], true)} disabled={gitBusy || unstaged.length === 0}>Adicionar tudo</button>
-                </div>
-              </div>
-
-              <div style={{ color: "var(--mu)", fontSize: 12, padding: "8px 16px 4px", display: "flex", justifyContent: "space-between" }}>
-                <span>Staged</span><span>{staged.length}</span>
-              </div>
-              {staged.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "2px 16px 8px" }}>Nada staged</div>}
-              {staged.map((c) => renderChangeItem(c, true))}
-
-              <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px 4px", display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--ln2)", marginTop: 6 }}>
-                <span>Alterações</span><span>{unstaged.length}</span>
-              </div>
-              {unstaged.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "2px 16px 8px" }}>Nenhuma alteração</div>}
-              {unstaged.map((c) => renderChangeItem(c, false))}
-
-              <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px 4px", display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--ln2)", marginTop: 6 }}>
-                <span>Commits recentes</span><span>{logEntries.length}</span>
-              </div>
-              {logEntries.length === 0 && <div style={{ color: "var(--mu)", fontSize: 12, padding: "2px 16px 10px" }}>Nenhum commit</div>}
-              {logEntries.map((entry) => (
-                <div key={entry.hash} style={{ padding: "4px 16px", fontSize: 12 }}>
-                  <div style={{ color: "var(--tx)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={entry.subject}>{entry.subject || "(sem mensagem)"}</div>
-                  <div style={{ color: "var(--mu)" }}>{entry.hash.slice(0, 7)} · {entry.author} · {entry.date}</div>
-                </div>
-              ))}
             </>
           )}
-
-          {gitMsg && <div style={{ color: "var(--mu)", fontSize: 12, padding: "10px 16px", whiteSpace: "pre-wrap", borderTop: "1px solid var(--ln2)" }}>{gitMsg}</div>}
         </aside>
         <section className="pn" style={{ flex: 1 }}>
           <div className="hd">

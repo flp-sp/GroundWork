@@ -375,6 +375,16 @@ pub struct GitLogEntry {
     pub subject: String,
     pub author: String,
     pub date: String,
+    /// Data ISO 8601 do autor; usada para datas relativas no frontend.
+    pub timestamp: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GitSyncState {
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub unpushed: Vec<String>,
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -390,6 +400,17 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
         return Err(msg);
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Verifica se o repositório já tem um commit (HEAD resolvível).
+/// Evita depender de mensagens de erro do git, que variam conforme o idioma do sistema.
+fn git_has_head(root: &Path) -> bool {
+    std::process::Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 fn parse_porcelain_path(raw: &str) -> (String, Option<String>) {
@@ -472,12 +493,7 @@ fn run_git_allow(root: &Path, args: &[&str], allowed_exit: &[i32]) -> Result<Str
 fn git_diff(root: &str, path: Option<String>, staged: Option<bool>) -> Result<String, String> {
     let root_path = canonical_root(root)?;
     let is_staged = staged.unwrap_or(false);
-    let has_head = std::process::Command::new("git")
-        .current_dir(&root_path)
-        .args(["rev-parse", "--verify", "HEAD"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let has_head = git_has_head(&root_path);
 
     let rel_path = if let Some(p) = path.as_deref() {
         if p.contains("..") || Path::new(p).is_absolute() {
@@ -551,7 +567,15 @@ fn git_unstage(root: &str, paths: Vec<String>) -> Result<String, String> {
             return Err("invalid path".into());
         }
     }
-    // Prefer restore --staged; fallback for older git / no-head cases
+    if !git_has_head(&root_path) {
+        // Sem commits, `restore --staged` e `reset HEAD` não conseguem resolver HEAD.
+        // O índice só contém arquivos novos, então removê-los dele equivale a desestagiar.
+        let mut args: Vec<&str> = vec!["rm", "--cached", "--"];
+        for p in &paths { args.push(p.as_str()); }
+        return run_git(&root_path, &args).map(|s| s.trim().to_string());
+    }
+
+    // Prefer restore --staged; fallback for older git
     let mut args: Vec<&str> = vec!["restore", "--staged", "--"];
     for p in &paths { args.push(p.as_str()); }
     match run_git(&root_path, &args) {
@@ -698,10 +722,15 @@ fn git_checkout(root: &str, name: &str, create: Option<bool>) -> Result<String, 
 #[command]
 fn git_log(root: &str, limit: Option<u32>) -> Result<Vec<GitLogEntry>, String> {
     let root_path = canonical_root(root)?;
+    // Repositório iniciado mas sem commits: não há histórico e `git log` falharia
+    // com uma mensagem localizada (ex.: "seu branch atual 'main' ainda não tem nenhum commit").
+    if !git_has_head(&root_path) {
+        return Ok(Vec::new());
+    }
     let lim = limit.unwrap_or(10).max(1).min(100);
     let lim_s = lim.to_string();
     // Use a delimiter unlikely to appear
-    let fmt = "%H%x1f%s%x1f%an%x1f%ad";
+    let fmt = "%H%x1f%s%x1f%an%x1f%ad%x1f%aI";
     let raw = run_git(&root_path, &["log", "-n", &lim_s, &format!("--pretty=format:{}", fmt), "--date=short"]);
     let raw = match raw {
         Ok(s) => s,
@@ -723,9 +752,109 @@ fn git_log(root: &str, limit: Option<u32>) -> Result<Vec<GitLogEntry>, String> {
             subject: parts[1].to_string(),
             author: parts[2].to_string(),
             date: parts[3].to_string(),
+            timestamp: parts.get(4).copied().unwrap_or_default().to_string(),
         });
     }
     Ok(out)
+}
+
+fn git_count_range(root: &Path, range: &str) -> Result<u32, String> {
+    let raw = run_git(root, &["rev-list", "--count", range])?;
+    raw.trim()
+        .parse::<u32>()
+        .map_err(|e| format!("failed to parse git count: {}", e))
+}
+
+/// Estado de sincronização com o upstream da branch atual.
+/// Sem HEAD ou sem upstream, retorna valores zerados em vez de erro.
+#[command]
+fn git_sync_state(root: &str) -> Result<GitSyncState, String> {
+    let root_path = canonical_root(root)?;
+    let empty = || GitSyncState {
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+        unpushed: Vec::new(),
+    };
+    if !git_has_head(&root_path) {
+        return Ok(empty());
+    }
+    let upstream = std::process::Command::new("git")
+        .current_dir(&root_path)
+        .args(["rev-parse", "--abbrev-ref", "--quiet", "@{upstream}"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let Some(up) = upstream.as_deref() else {
+        return Ok(empty());
+    };
+    let ahead_range = format!("{}..HEAD", up);
+    let behind_range = format!("HEAD..{}", up);
+    let ahead = git_count_range(&root_path, &ahead_range)?;
+    let behind = git_count_range(&root_path, &behind_range)?;
+    let raw = run_git(&root_path, &["rev-list", &ahead_range])?;
+    let unpushed = raw.lines().map(str::to_string).collect();
+    Ok(GitSyncState { upstream, ahead, behind, unpushed })
+}
+
+/// Descarta alterações do working tree para caminhos específicos.
+/// Arquivos versionados usam `restore --worktree`; untracked usam `clean -f`.
+#[command]
+fn git_discard(root: &str, paths: Vec<String>) -> Result<String, String> {
+    let root_path = canonical_root(root)?;
+    if paths.is_empty() {
+        return Err("no paths to discard".into());
+    }
+    let mut tracked: Vec<&str> = Vec::new();
+    let mut untracked: Vec<&str> = Vec::new();
+    for p in &paths {
+        if p.contains("..") || Path::new(p).is_absolute() {
+            return Err("invalid path".into());
+        }
+        let is_tracked = std::process::Command::new("git")
+            .current_dir(&root_path)
+            .args(["ls-files", "--error-unmatch", "--", p])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if is_tracked {
+            tracked.push(p.as_str());
+        } else {
+            untracked.push(p.as_str());
+        }
+    }
+    let mut messages: Vec<String> = Vec::new();
+    if !tracked.is_empty() {
+        let mut args: Vec<&str> = vec!["restore", "--worktree", "--"];
+        args.extend(tracked.iter().copied());
+        match run_git(&root_path, &args) {
+            Ok(s) => {
+                if !s.trim().is_empty() {
+                    messages.push(s.trim().to_string());
+                }
+            }
+            Err(_) => {
+                // Fallback para versões antigas do git.
+                let mut fallback: Vec<&str> = vec!["checkout", "--"];
+                fallback.extend(tracked.iter().copied());
+                let s = run_git(&root_path, &fallback)?;
+                if !s.trim().is_empty() {
+                    messages.push(s.trim().to_string());
+                }
+            }
+        }
+    }
+    if !untracked.is_empty() {
+        let mut args: Vec<&str> = vec!["clean", "-f", "--"];
+        args.extend(untracked.iter().copied());
+        let s = run_git(&root_path, &args)?;
+        if !s.trim().is_empty() {
+            messages.push(s.trim().to_string());
+        }
+    }
+    Ok(messages.join("\n"))
 }
 
 #[command]
@@ -916,6 +1045,8 @@ pub fn run() {
             git_branches,
             git_checkout,
             git_log,
+            git_sync_state,
+            git_discard,
             pty_spawn,
             pty_write,
             pty_resize,

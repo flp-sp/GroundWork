@@ -72,7 +72,8 @@ export type GitChange = { status: string; path: string; old_path?: string | null
 export type GitStatus = { branch: string; staged: GitChange[]; unstaged: GitChange[] };
 export type GitRemote = { name: string; fetch: string; push: string };
 export type GitBranches = { current: string; local: string[]; remote: string[] };
-export type GitLogEntry = { hash: string; subject: string; author: string; date: string };
+export type GitLogEntry = { hash: string; subject: string; author: string; date: string; timestamp: string };
+export type GitSyncState = { upstream: string | null; ahead: number; behind: number; unpushed: string[] };
 
 export async function gitIsRepo(root: string): Promise<boolean> {
   return invoke<boolean>("git_is_repo", { root });
@@ -121,4 +122,10 @@ export async function gitCheckout(root: string, name: string, create?: boolean):
 }
 export async function gitLog(root: string, limit?: number): Promise<GitLogEntry[]> {
   return invoke<GitLogEntry[]>("git_log", { root, limit });
+}
+export async function gitSyncState(root: string): Promise<GitSyncState> {
+  return invoke<GitSyncState>("git_sync_state", { root });
+}
+export async function gitDiscard(root: string, paths: string[]): Promise<string> {
+  return invoke<string>("git_discard", { root, paths });
 }
