@@ -84,10 +84,14 @@ Detalhes completos em `spec-knowledge.md`. Resumo do que foi adotado como direç
 - Três níveis de rigor: spec-first, spec-anchored e spec-as-source. **Spec-as-source está fora do escopo.**
 - Tríade comum a todas: requisitos (o quê), design (como) e tasks (passos).
 
+### Layout no disco (decidido)
+- `.groundwork/` guarda **apenas arquivos de configuração** do projeto (ex.: `config.json`).
+- Os arquivos de spec/SDD ficam na pasta **`sdd/` na raiz do projeto** criado.
+
 ### Perfis de complexidade
 Os perfis abaixo são uma **síntese nossa** (não um padrão externo). Detalhes e árvores de pastas em `spec-knowledge.md`, seção 5.
 
-| Perfil | Nível | Resumo |
+| Perfil | Nível | Resumo (dentro de `sdd/`) |
 |---|---|---|
 | **Simples** | spec-first | `project.md` + `specs/NNN-feature/` com `spec.md` e `tasks.md` |
 | **Médio** | spec-anchored leve | `constitution.md` + `steering/` (product, tech, structure) + `specs/NNN-feature/` com requirements, design e tasks |
@@ -170,3 +174,9 @@ Estas escolhas foram feitas para o protótipo funcionar. **Pergunte antes de tra
 - **Histórico:** `git_log` mantém o campo `date` (AAAA-MM-DD) e passa a incluir `timestamp` ISO para datas relativas no frontend; a data absoluta aparece no tooltip.
 - **Feedback:** a mensagem fixa no rodapé foi substituída por toast com `aria-live`. Sucesso some sozinho; erro permanece e oferece botão de copiar o texto do Git.
 - **Remotes:** ficam em seção recolhível, fechada por padrão. As ações de sincronização ficam em um botão principal e um menu `⋯`, sem nova biblioteca de UI.
+
+## 14. Decisões sobre estrutura e explorer (21/12/2026)
+
+- **Separação config/SDD:** `.groundwork/` mantém apenas configuração do projeto (`config.json`). Os arquivos de spec/SDD de projetos novos ficam em `sdd/` na raiz do projeto.
+- **Compatibilidade:** projetos antigos que ainda tenham markdown dentro de `.groundwork/` continuam sendo exibidos na árvore (compatibilidade de leitura; sem migração automática).
+- **Indicadores na árvore:** arquivos com alterações locais não salvas mostram `*`; arquivos/pastas com mudanças Git mostram badge curto (`U` untracked, `M` modified, `A` added, `D` deleted, `R` renamed, `C` copied).
