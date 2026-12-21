@@ -46,9 +46,9 @@ const FILES: Record<string, string> = {
 };
 
 const TREES: Record<Cx, string> = {
-  Simples: `.groundwork/\n├── project.md\n└── specs/\n    └── 001-feature/\n        ├── spec.md\n        └── tasks.md`,
-  Médio: `.groundwork/\n├── constitution.md\n├── steering/ (product, tech, structure)\n└── specs/\n    └── 001-feature/\n        ├── requirements.md\n        ├── design.md\n        └── tasks.md`,
-  Complexo: `.groundwork/\n├── project.md · constitution.md\n├── steering/\n├── planning/ (prd, architecture, epics, decisions/)\n├── specs/<capacidade>/spec.md\n├── changes/<id>/ (proposal, design, tasks, deltas)\n└── archive/`,
+  Simples: `.groundwork/\n└── config.json\n\nsdd/\n├── project.md\n└── specs/\n    └── 001-feature/\n        ├── spec.md\n        └── tasks.md`,
+  Médio: `.groundwork/\n└── config.json\n\nsdd/\n├── constitution.md\n├── steering/ (product, tech, structure)\n└── specs/\n    └── 001-feature/\n        ├── requirements.md\n        ├── design.md\n        └── tasks.md`,
+  Complexo: `.groundwork/\n└── config.json\n\nsdd/\n├── project.md · constitution.md\n├── steering/\n├── planning/ (prd, architecture, epics, decisions/)\n├── specs/<capacidade>/spec.md\n├── changes/<id>/ (proposal, design, tasks, deltas)\n└── archive/`,
 };
 
 const AGENT_ORDER: AgentKey[] = ["claude", "codex", "opencode"];
@@ -141,7 +141,7 @@ export default function App() {
   );
   const [editingLine, setEditingLine] = useState<number | null>(null);
   const [saveStatus, setSaveStatus] = useState("");
-  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ ".groundwork": true, ".groundwork/specs": true, ".groundwork/steering": true, specs: true, "specs/001-login": true, steering: true });
+  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({ sdd: true, "sdd/specs": true, "sdd/steering": true, specs: true, "specs/001-login": true, steering: true });
   const [wiz, setWiz] = useState<{ agent: AgentKey; sdd: string; cx: Cx; name: string }>({
     agent: "claude",
     sdd: "Kiro",
@@ -1272,10 +1272,11 @@ export default function App() {
     setEditingLine(null);
     setSaveStatus("");
     if (defaultFile) void loadFile(info.root, defaultFile);
-    const open: Record<string, boolean> = { ".groundwork": true };
+    const open: Record<string, boolean> = { sdd: true, ".groundwork": true };
     for (const d of info.dirs || []) {
       const parts = d.split("/");
-      if (parts[0] === ".groundwork" && parts.length <= 3) open[d] = true;
+      if (parts[0] === "sdd" && parts.length <= 3) open[d] = true;
+      else if (parts[0] === ".groundwork" && parts.length <= 3) open[d] = true; // compat projetos antigos
       else if (parts.length <= 2) open[d] = true;
     }
     setOpenDirs(open);
