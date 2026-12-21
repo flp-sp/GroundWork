@@ -119,6 +119,52 @@ function buildTree(files: string[], dirs: string[]) {
   return out;
 }
 
+type GitBadge = { code: string; label: string; tone: "mod" | "add" | "del" | "untracked" | "renamed" };
+
+function gitBadgeFor(status: string): GitBadge {
+  const s = status.trim();
+  if (s === "??" || s === "?" || s === "U") return { code: "U", label: "Untracked", tone: "untracked" };
+  if (s === "A") return { code: "A", label: "Added", tone: "add" };
+  if (s === "D") return { code: "D", label: "Deleted", tone: "del" };
+  if (s === "R") return { code: "R", label: "Renamed", tone: "renamed" };
+  if (s === "C") return { code: "C", label: "Copied", tone: "add" };
+  return { code: "M", label: "Modified", tone: "mod" };
+}
+
+function buildGitStatusMap(status: GitStatus | null): Record<string, GitBadge> {
+  const out: Record<string, GitBadge> = {};
+  if (!status) return out;
+  const apply = (entries: GitStatus["staged"]) => {
+    for (const e of entries) {
+      const badge = gitBadgeFor(e.status);
+      // worktree (unstaged) overrides staged; staged sets if missing
+      if (!out[e.path] || !e.staged) out[e.path] = badge;
+      // also mark old path for renames
+      if (e.old_path && !out[e.old_path]) out[e.old_path] = badge;
+    }
+  };
+  // staged first, then unstaged so unstaged wins
+  apply(status.staged);
+  apply(status.unstaged);
+
+  // propagate to parent dirs (keep highest-priority badge)
+  const rank: Record<GitBadge["tone"], number> = { del: 5, mod: 4, add: 3, renamed: 2, untracked: 1 };
+  const dirOut: Record<string, GitBadge> = {};
+  for (const [path, badge] of Object.entries(out)) {
+    const parts = path.split("/");
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      const prev = dirOut[acc];
+      if (!prev || rank[badge.tone] >= rank[prev.tone]) dirOut[acc] = badge;
+    }
+  }
+  for (const [dir, badge] of Object.entries(dirOut)) {
+    if (!out[dir]) out[dir] = badge;
+  }
+  return out;
+}
+
 function parentPath(path: string) {
   const i = path.lastIndexOf("/");
   return i < 0 ? "" : path.slice(0, i);
@@ -431,6 +477,15 @@ export default function App() {
     }
   }
 
+  async function refreshGitStatusLight(root: string) {
+    try {
+      const repo = await gitIsRepo(root);
+      setIsRepo((prev) => (prev === repo ? prev : repo));
+      if (!repo) { setRepoStatus(null); return; }
+      setRepoStatus(await gitStatus(root));
+    } catch { /* silencioso: indicador da árvore não deve poluir a UI */ }
+  }
+
   async function refreshGit(root: string, opts?: { keepDiff?: boolean; diffPath?: string | null; diffStaged?: boolean }) {
     try {
       const repo = await gitIsRepo(root);
@@ -493,6 +548,11 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (!projectRoot) { setRepoStatus(null); setIsRepo(null); return; }
+    void refreshGitStatusLight(projectRoot);
+  }, [projectRoot]);
+
+  useEffect(() => {
     if (mode !== "git" || !projectRoot) return;
     void runBusy("refresh", () => refreshGit(projectRoot));
   }, [mode, projectRoot]);
@@ -553,6 +613,7 @@ export default function App() {
       setLines((prev) => ({ ...prev, [currentFile]: saved }));
       setSaveStatus(`Salvo: ${currentFile}`);
       setLoadError("");
+      void refreshGitStatusLight(projectRoot);
     } catch (e) {
       setSaveStatus("");
       setLoadError(String(e));
@@ -625,6 +686,7 @@ export default function App() {
       const tree = await projectTree(root);
       setRealFiles(tree.files);
       setRealDirs(tree.dirs);
+      void refreshGitStatusLight(root);
       const active = currentFileRef.current;
       const exists = tree.files.some((f) => f.path === active);
       if (!active || !exists) {
@@ -700,6 +762,7 @@ export default function App() {
         setEditingLine(0);
       }
       setNewItem(null);
+      void refreshGitStatusLight(projectRoot);
     } catch (e) {
       setLoadError(String(e));
     }
@@ -860,21 +923,25 @@ export default function App() {
           {!projectRoot && <div style={{ color: "var(--mu)", fontSize: 12, padding: "8px 14px" }}>Nenhum projeto aberto</div>}
           {loadError && <div style={{ color: "#e08a8a", fontSize: 12, padding: "4px 14px" }}>{loadError}</div>}
           {visibleTree.map((node) => {
+            const dirty = node.kind === "file" && isDirty(node.path);
+            const git = gitStatusMap[node.path];
             if (node.kind === "dir") {
               const isOpen = !!openDirs[node.path];
               return (
-                <div key={node.path} className="ti" style={{ paddingLeft: 14 + node.depth * 14 }}
+                <div key={node.path} className="ti ti-dir" style={{ paddingLeft: 14 + node.depth * 14 }}
                   onClick={() => setOpenDirs((p) => ({ ...p, [node.path]: !p[node.path] }))}
                   onContextMenu={(e) => openTreeMenu(e, node.path)}>
-                  {isOpen ? "▾" : "▸"} {node.label}
+                  <span className="ti-label">{isOpen ? "▾" : "▸"} {node.label}</span>
+                  {git && <span className={`git-badge git-${git.tone}`} title={git.label}>{git.code}</span>}
                 </div>
               );
             }
             return (
-              <div key={node.path} className={`ti ${node.path === currentFile ? "cur" : ""}`} style={{ paddingLeft: 14 + node.depth * 14 }}
+              <div key={node.path} className={`ti ${node.path === currentFile ? "cur" : ""} ${dirty ? "dirty" : ""}`.trim()} style={{ paddingLeft: 14 + node.depth * 14 }}
                 onClick={() => void selectFile(node.path)}
                 onContextMenu={(e) => openTreeMenu(e, parentPath(node.path))}>
-                {node.label}
+                <span className="ti-label">{node.label}{dirty ? <span className="dirty-mark" aria-label="não salvo"> *</span> : null}</span>
+                {git && <span className={`git-badge git-${git.tone}`} title={git.label}>{git.code}</span>}
               </div>
             );
           })}
@@ -1379,6 +1446,7 @@ export default function App() {
   }
 
   const dirtyFiles = Object.keys(lines).filter((path) => isDirty(path));
+  const gitStatusMap = useMemo(() => buildGitStatusMap(repoStatus), [repoStatus]);
 
   return (
     <div id="app">
