@@ -145,6 +145,12 @@ fn project_tree_at(root_path: &Path) -> Result<ProjectTree, String> {
     let mut files = Vec::new();
     let mut dirs = Vec::new();
     walk_markdown(root_path, root_path, &mut files, &mut dirs)?;
+    // .groundwork holds config only; hide it when it contains no markdown (new layout).
+    // Keep it (and its subdirs) when markdown exists there for backward compat.
+    let has_gw_md = files.iter().any(|f| f.path == ".groundwork" || f.path.starts_with(".groundwork/"));
+    if !has_gw_md {
+        dirs.retain(|d| d != ".groundwork" && !d.starts_with(".groundwork/"));
+    }
     Ok(ProjectTree { files, dirs })
 }
 
